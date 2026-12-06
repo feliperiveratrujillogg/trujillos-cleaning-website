@@ -588,6 +588,11 @@ a.meta-value:hover{color:var(--blue-600)}
 .sr-special{margin:-.6rem 0 1.3rem;padding:.8rem 1rem;border-radius:12px;background:#EAF3FC;border:1px solid #BCD5EE;display:flex;flex-direction:column;gap:.15rem}
 .sr-special strong{font-size:1.05rem;color:#0B3A6E}
 .sr-special span{font-size:.88rem;color:var(--slate)}
+.sr-xmas{margin:0 0 1.15rem;padding:.85rem 1rem;border-radius:12px;background:#FDF2F2;border:1.5px solid #E7B4B4}
+.sr-xmas-title{display:block;font-weight:700;font-size:1rem;color:#9C2B22;margin-bottom:.15rem}
+.sr-xmas-sub{display:block;font-size:.85rem;color:var(--slate);margin-bottom:.6rem}
+.sr-xmas-check{display:flex;align-items:center;gap:.55rem;font-weight:600;font-size:.93rem;color:var(--navy-900);cursor:pointer}
+.sr-xmas-check input{width:20px;height:20px;accent-color:#9C2B22;flex:none;margin:0}
 .sr-field{margin-bottom:1.15rem}
 .sr-field>label{display:block;font-weight:600;font-size:.92rem;color:var(--navy-900);margin-bottom:.45rem}
 .sr-fieldset{border:none;padding:0;margin:0 0 1.15rem}
@@ -1247,6 +1252,12 @@ body.sr-open{overflow:hidden}
 
         <!-- Car Detailing questions (shown only for Car Detailing) -->
         <div id="srCarFields" hidden>
+          <!-- Christmas special: shown automatically until the end of Dec 25, 2026 (Eastern), then hides itself -->
+          <div class="sr-xmas" id="srXmas" hidden>
+            <span class="sr-xmas-title">&#127876; Christmas Special: $31 Off Your First Detail</span>
+            <span class="sr-xmas-sub">First-time customers only. Ends December 25.</span>
+            <label class="sr-xmas-check"><input type="checkbox" id="srXmasClaim" name="christmasSpecial" value="Yes"><span>Yes, I want $31 off my first detail</span></label>
+          </div>
           <div class="sr-field">
             <label for="srVehicle">What kind of vehicle do you have?</label>
             <input class="sr-input" id="srVehicle" name="vehicle" type="text" placeholder="e.g. 2025 Ford F-150" autocomplete="off">
@@ -1683,6 +1694,11 @@ const SITE_CONFIG = {
     var srSubmitting = false;
     var srShowedSuccess = false;
     var srSpecialActive = false;
+    /* Christmas special ($31 off first detail). Shows until XMAS_END, then disappears on its own. */
+    var XMAS_END = new Date("2026-12-26T00:00:00-05:00");
+    var srXmas = document.getElementById("srXmas");
+    var srXmasClaim = document.getElementById("srXmasClaim");
+    function srXmasLive() { return Date.now() < XMAS_END.getTime() && !srSpecialActive; }
 
     function srIsCar() { return srService.value === "Car Detailing"; }
 
@@ -1739,6 +1755,27 @@ const SITE_CONFIG = {
       if (e.key === "Escape" && !srOverlay.hidden) srClose();
     });
 
+    /* Christmas landing link: trujilloscleaning.com/?special=christmas opens the form
+       with Car Detailing picked and the $31 off box already checked. After Christmas
+       the link still opens the form, just without the offer. */
+    (function () {
+      var sp = null;
+      try { sp = (new URLSearchParams(location.search).get("special") || "").toLowerCase(); } catch (e) {}
+      if (sp !== "christmas" && sp !== "31") return;
+      var live = srXmasLive();
+      if (live) {
+        document.getElementById("srTitle").textContent = "Claim Your $31 Off";
+        document.getElementById("srSub").textContent = "Answer a few quick questions and we'll text you to lock in your appointment.";
+      }
+      setTimeout(function () {
+        srService.value = "Car Detailing";
+        srService.dispatchEvent(new Event("change"));
+        if (live) srXmasClaim.checked = true;
+        srOpen();
+        if (srVehicle) srVehicle.focus();
+      }, 50);
+    })();
+
     /* Ad landing link: trujilloscleaning.com/?special=189 opens the form
        straight away with Car Detailing picked and the $189 offer shown,
        so people coming from the Meta ad don't have to hunt for it. */
@@ -1766,6 +1803,8 @@ const SITE_CONFIG = {
       var isInterior = srService.value === "Interior Home Cleaning";
 
       srCarFields.hidden = !isCar;
+      srXmas.hidden = !(isCar && srXmasLive());
+      if (!isCar || !srXmasLive()) srXmasClaim.checked = false;
       srWindowFields.hidden = !isWindow;
       srPressureFields.hidden = !isPressure;
       srInteriorFields.hidden = !isInterior;
@@ -1900,6 +1939,7 @@ const SITE_CONFIG = {
         data.petHair = srRadioValue("petHair");
         data.stains = srRadioValue("stains");
         data.additionalServices = srAddons.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+        if (srXmasClaim.checked && srXmasLive()) data.christmasSpecial = "Yes, claimed $31 off first detail";
       }
       if (srService.value === "Window Cleaning") {
         data.windowCount = srWindowCount.value.trim();
@@ -1939,6 +1979,7 @@ const SITE_CONFIG = {
     function srBuildSms(data) {
       var lines = ["Service Request — " + data.service];
       if (data.special) lines.push("Offer: " + data.special);
+      if (data.christmasSpecial) lines.push("Christmas special: $31 off first detail (claimed)");
       if (data.service === "Car Detailing") {
         lines.push("Vehicle: " + data.vehicle);
         lines.push("Pet hair: " + data.petHair);
