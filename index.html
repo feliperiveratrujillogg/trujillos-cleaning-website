@@ -1233,10 +1233,6 @@ body.sr-open{overflow:hidden}
     <div id="srFormWrap">
       <h3 id="srTitle">Request Service</h3>
       <p class="sr-sub" id="srSub">Tell us what you need and we'll take it from there.</p>
-      <div class="sr-special" id="srSpecial" hidden>
-        <strong>$189 Winter Detail Special</strong>
-        <span>Full inside and out mobile detail. We come to you.</span>
-      </div>
 
       <form id="srForm" novalidate>
         <div class="sr-field">
@@ -1776,17 +1772,12 @@ const SITE_CONFIG = {
       }, 50);
     })();
 
-    /* Ad landing link: trujilloscleaning.com/?special=189 opens the form
-       straight away with Car Detailing picked and the $189 offer shown,
-       so people coming from the Meta ad don't have to hunt for it. */
+    /* Old ad landing links (?special=189 / ?special=215): the winter special is over,
+       so these just open the form with Car Detailing picked (no offer shown). */
     (function () {
       var sp = null;
       try { sp = new URLSearchParams(location.search).get("special"); } catch (e) {}
       if (sp !== "189" && sp !== "215") return;
-      srSpecialActive = true;
-      document.getElementById("srSpecial").hidden = false;
-      document.getElementById("srTitle").textContent = "Claim Your $189 Special";
-      document.getElementById("srSub").textContent = "Answer a few quick questions and we'll text you to lock in your appointment.";
       setTimeout(function () {
         srService.value = "Car Detailing";
         srService.dispatchEvent(new Event("change"));
@@ -1852,7 +1843,7 @@ const SITE_CONFIG = {
     function srUpdateUpcharge() {
       srForm.querySelectorAll(".js-special-note").forEach(function (s) {
         var v = s.getAttribute("data-plural") ? "aren't" : "isn't";
-        s.textContent = " and " + v + (srSpecialActive ? " included in the $189 special" : " included in the standard detail price");
+        s.textContent = " and " + v + " included in the standard detail price";
       });
       srPetUpcharge.hidden = srRadioValue("petHair") !== "Yes";
       srAddonUpcharge.hidden = !srAddons.some(function (c) { return c.checked && c !== srNone; });
@@ -1930,7 +1921,6 @@ const SITE_CONFIG = {
         notes: srExtraNote.value.trim(),
         smsServiceConsent: document.getElementById("srSmsService").checked ? "Yes" : "No",
         smsMarketingConsent: document.getElementById("srSmsMarketing").checked ? "Yes" : "No",
-        special: srSpecialActive ? "$189 Winter Detail Special (Meta ad)" : "",
         submittedAt: new Date().toISOString(),
         page: location.href
       };
