@@ -232,9 +232,14 @@
               : ((Number(m.revHomeCleaning)||0) + (Number(m.revUrable)||0));
     var reach = (m.reach != null) ? m.reach
               : ((Number(m.reachOrganic)||0) + (Number(m.reachPaid)||0));
-    // delay the count-up so it lines up with the reveal animation
-    setTimeout(function(){ countUp(document.getElementById('revenue'), rev, fmtMoney, 1800); }, 500);
-    setTimeout(function(){ countUp(document.getElementById('reach'), reach, fmtInt, 1400); }, 850);
+    // delay the count-up so it lines up with the reveal animation.
+    // A number that hasn't been set yet shows a clean dash rather than 0.
+    var revEl = document.getElementById('revenue');
+    var reachEl = document.getElementById('reach');
+    if(Number(rev) > 0){ setTimeout(function(){ countUp(revEl, rev, fmtMoney, 1800); }, 500); }
+    else { revEl.textContent = '—'; }
+    if(Number(reach) > 0){ setTimeout(function(){ countUp(reachEl, reach, fmtInt, 1400); }, 850); }
+    else { reachEl.textContent = '—'; }
     var up = document.getElementById('updated');
     if(m.updatedAt){
       var d = new Date(m.updatedAt);
