@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Trujillo's — Numbers</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --navy:#0A1B30; --navy2:#0E2440;
+    --blue:#9DC1E8; --blue-soft:#BCD5EE;
+    --cream:#FFF7E6; --gold:#F5D9A0; --gold2:#F0B44C;
+    --red:#9C2B22;
+    --font-display:'Archivo',system-ui,sans-serif;
+    --font-body:'Inter',system-ui,sans-serif;
+  }
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  [hidden]{display:none!important}
+  html,body{height:100%}
+  body{
+    font-family:var(--font-body);
+    background:var(--navy);
+    color:var(--cream);
+    -webkit-font-smoothing:antialiased;
+    overflow:hidden;
+  }
+
+  /* ---------- Gate ---------- */
+  #gate{
+    position:fixed;inset:0;z-index:10;
+    display:flex;align-items:center;justify-content:center;
+    padding:24px;
+    background:
+      linear-gradient(180deg, rgba(10,27,48,.72), rgba(10,27,48,.88)),
+      #0A1B30 url("web/hero-poster-desktop.jpg") center/cover no-repeat;
+  }
+  @media (max-width:640px){
+    #gate{background:
+      linear-gradient(180deg, rgba(10,27,48,.72), rgba(10,27,48,.9)),
+      #0A1B30 url("web/hero-poster-mobile.jpg") center/cover no-repeat;}
+  }
+  .gate-box{
+    width:100%;max-width:380px;
+    background:rgba(14,36,64,.72);
+    border:1px solid rgba(157,193,232,.28);
+    border-radius:20px;
+    padding:32px 28px;
+    text-align:center;
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+    box-shadow:0 30px 80px rgba(0,0,0,.45);
+  }
+  .gate-box img{height:64px;width:auto;margin:0 auto 18px;display:block}
+  .gate-box h1{
+    font-family:var(--font-display);font-weight:700;font-size:19px;
+    letter-spacing:.2px;color:var(--cream);margin-bottom:6px;
+  }
+  .gate-box p{font-size:13px;color:var(--blue);margin-bottom:20px}
+  .gate-box input{
+    width:100%;padding:13px 15px;border-radius:12px;
+    border:1px solid rgba(157,193,232,.35);
+    background:rgba(10,27,48,.6);color:var(--cream);
+    font-size:16px;font-family:var(--font-body);
+    outline:none;margin-bottom:12px;
+  }
+  .gate-box input:focus{border-color:var(--gold2);box-shadow:0 0 0 3px rgba(240,180,76,.18)}
+  .gate-box button{
+    width:100%;padding:13px;border:none;border-radius:12px;cursor:pointer;
+    background:linear-gradient(135deg,var(--gold2),var(--gold));
+    color:#3a2600;font-weight:700;font-size:15px;font-family:var(--font-display);
+    letter-spacing:.3px;transition:transform .1s ease,filter .15s ease;
+  }
+  .gate-box button:hover{filter:brightness(1.05)}
+  .gate-box button:active{transform:scale(.98)}
+  .gate-box button:disabled{opacity:.6;cursor:default}
+  #gateErr{color:#ffb4ad;font-size:13px;margin-top:12px;min-height:16px}
+
+  /* ---------- Dashboard ---------- */
+  #app{
+    position:fixed;inset:0;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    padding:40px 24px;text-align:center;
+    background:
+      radial-gradient(1200px 600px at 50% -10%, rgba(157,193,232,.1), transparent 60%),
+      radial-gradient(900px 500px at 50% 120%, rgba(240,180,76,.08), transparent 60%),
+      linear-gradient(180deg,#0A1B30,#0E2440);
+  }
+  .brand{display:flex;flex-direction:column;align-items:center;gap:10px;margin-bottom:6vh}
+  .brand img{height:70px;width:auto}
+  .brand .tag{
+    font-family:var(--font-display);font-weight:600;font-size:12px;
+    letter-spacing:3px;text-transform:uppercase;color:var(--blue);
+  }
+
+  .metric-primary{margin-bottom:5.5vh}
+  .metric-primary .label{
+    font-family:var(--font-display);font-weight:600;font-size:13px;
+    letter-spacing:4px;text-transform:uppercase;color:var(--gold2);
+    margin-bottom:14px;
+  }
+  .metric-primary .value{
+    font-family:var(--font-display);font-weight:800;
+    font-size:clamp(56px,13vw,150px);line-height:.95;
+    color:var(--cream);letter-spacing:-1px;
+    text-shadow:0 2px 40px rgba(240,180,76,.15);
+  }
+
+  .metric-secondary .label{
+    font-family:var(--font-display);font-weight:600;font-size:11px;
+    letter-spacing:3px;text-transform:uppercase;color:var(--blue);
+    margin-bottom:8px;
+  }
+  .metric-secondary .value{
+    font-family:var(--font-display);font-weight:700;
+    font-size:clamp(28px,6vw,58px);line-height:1;
+    color:var(--blue-soft);letter-spacing:-.5px;
+  }
+  .metric-secondary .sub{font-size:12px;color:rgba(157,193,232,.65);margin-top:8px;letter-spacing:.5px}
+
+  .foot{
+    position:fixed;left:0;right:0;bottom:16px;
+    display:flex;align-items:center;justify-content:center;gap:14px;
+    font-size:11px;color:rgba(157,193,232,.55);letter-spacing:.5px;
+  }
+  .foot .dot{width:4px;height:4px;border-radius:50%;background:rgba(157,193,232,.4)}
+  .foot button{
+    background:none;border:none;color:rgba(157,193,232,.55);
+    font-size:11px;cursor:pointer;letter-spacing:.5px;font-family:var(--font-body);
+    text-decoration:underline;text-underline-offset:2px;
+  }
+  .foot button:hover{color:var(--blue)}
+
+  .reveal{opacity:0;transform:translateY(14px);animation:rise .9s cubic-bezier(.2,.7,.2,1) forwards}
+  .reveal.d1{animation-delay:.05s}
+  .reveal.d2{animation-delay:.45s}
+  .reveal.d3{animation-delay:.8s}
+  @keyframes rise{to{opacity:1;transform:translateY(0)}}
+</style>
+</head>
+<body>
+
+  <!-- Password gate -->
+  <div id="gate">
+    <div class="gate-box">
+      <img src="web/logo.png" alt="Trujillo's Cleaning">
+      <h1>Trujillo's Numbers</h1>
+      <p>Enter the password to view.</p>
+      <input id="gatePw" type="password" placeholder="Password" autocomplete="current-password" autofocus>
+      <button id="gateBtn" type="button">View numbers</button>
+      <div id="gateErr"></div>
+    </div>
+  </div>
+
+  <!-- Dashboard -->
+  <div id="app" hidden>
+    <div class="brand reveal d1">
+      <img src="web/logo.png" alt="Trujillo's Cleaning">
+      <div class="tag">2026 at a glance</div>
+    </div>
+
+    <div class="metric-primary reveal d2">
+      <div class="label">Revenue · 2026</div>
+      <div class="value" id="revenue">—</div>
+    </div>
+
+    <div class="metric-secondary reveal d3">
+      <div class="label">Total reach · 2026</div>
+      <div class="value" id="reach">—</div>
+      <div class="sub">Organic + paid ads</div>
+    </div>
+
+    <div class="foot reveal d3">
+      <span id="updated"></span>
+      <span class="dot"></span>
+      <button id="signout" type="button">Sign out</button>
+    </div>
+  </div>
+
+<script>
+(function(){
+  var TOKEN_KEY = 'truj_numbers_token';
+  var gate = document.getElementById('gate');
+  var app = document.getElementById('app');
+  var pw = document.getElementById('gatePw');
+  var btn = document.getElementById('gateBtn');
+  var err = document.getElementById('gateErr');
+
+  function getToken(){ try{ return localStorage.getItem(TOKEN_KEY)||''; }catch(e){ return ''; } }
+  function setToken(t){ try{ if(t) localStorage.setItem(TOKEN_KEY,t); else localStorage.removeItem(TOKEN_KEY); }catch(e){} }
+
+  function api(path, opts){
+    opts = opts || {};
+    opts.headers = opts.headers || {};
+    var t = getToken();
+    if(t) opts.headers['Authorization'] = 'Bearer ' + t;
+    return fetch(path, opts).then(function(r){
+      return r.json().catch(function(){return {};}).then(function(j){
+        return { ok:r.ok, status:r.status, body:j };
+      });
+    });
+  }
+
+  /* ---- number formatting + count-up ---- */
+  function fmtMoney(n){
+    n = Math.round(Number(n)||0);
+    return '$' + n.toLocaleString('en-US');
+  }
+  function fmtInt(n){
+    n = Math.round(Number(n)||0);
+    return n.toLocaleString('en-US');
+  }
+  function countUp(el, target, fmt, dur){
+    target = Number(target)||0;
+    dur = dur || 1600;
+    var start = null;
+    function ease(t){ return 1 - Math.pow(1 - t, 3); }
+    function step(ts){
+      if(start===null) start = ts;
+      var p = Math.min((ts - start)/dur, 1);
+      el.textContent = fmt(target * ease(p));
+      if(p < 1) requestAnimationFrame(step);
+      else el.textContent = fmt(target);
+    }
+    requestAnimationFrame(step);
+  }
+
+  function render(m){
+    m = m || {};
+    var rev = (m.revenue != null) ? m.revenue
+              : ((Number(m.revHomeCleaning)||0) + (Number(m.revUrable)||0));
+    var reach = (m.reach != null) ? m.reach
+              : ((Number(m.reachOrganic)||0) + (Number(m.reachPaid)||0));
+    // delay the count-up so it lines up with the reveal animation
+    setTimeout(function(){ countUp(document.getElementById('revenue'), rev, fmtMoney, 1800); }, 500);
+    setTimeout(function(){ countUp(document.getElementById('reach'), reach, fmtInt, 1400); }, 850);
+    var up = document.getElementById('updated');
+    if(m.updatedAt){
+      var d = new Date(m.updatedAt);
+      up.textContent = 'Updated ' + d.toLocaleDateString('en-US',{month:'short',day:'numeric'});
+    } else { up.textContent = ''; }
+  }
+
+  function showApp(){
+    gate.hidden = true;
+    app.hidden = false;
+  }
+  function showGate(msg){
+    app.hidden = true;
+    gate.hidden = false;
+    if(msg) err.textContent = msg;
+    setToken('');
+    setTimeout(function(){ try{ pw.focus(); }catch(e){} }, 50);
+  }
+
+  function loadState(){
+    return api('/api/metrics').then(function(r){
+      if(r.status === 401){ showGate('Session expired. Enter the password again.'); return false; }
+      if(!r.ok){ showGate('Could not load. Try again.'); return false; }
+      showApp();
+      render(r.body && r.body.metrics);
+      return true;
+    }).catch(function(){ showGate('Network error. Try again.'); return false; });
+  }
+
+  function doLogin(){
+    var val = pw.value;
+    if(!val){ err.textContent = 'Enter the password.'; return; }
+    btn.disabled = true; err.textContent = '';
+    fetch('/api/auth', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ password: val })
+    }).then(function(r){ return r.json().catch(function(){return {};}).then(function(j){ return {ok:r.ok,body:j}; }); })
+    .then(function(r){
+      btn.disabled = false;
+      if(!r.ok || !r.body.token){ err.textContent = 'Wrong password.'; pw.value=''; pw.focus(); return; }
+      setToken(r.body.token);
+      pw.value = '';
+      loadState();
+    }).catch(function(){ btn.disabled = false; err.textContent = 'Network error. Try again.'; });
+  }
+
+  btn.addEventListener('click', doLogin);
+  pw.addEventListener('keydown', function(e){ if(e.key === 'Enter') doLogin(); });
+  document.getElementById('signout').addEventListener('click', function(){ showGate(''); });
+
+  // Boot: if we already have a token, try to load straight into the numbers.
+  if(getToken()){
+    loadState().then(function(ok){ if(!ok){ /* gate already shown */ } });
+  } else {
+    showGate('');
+  }
+})();
+</script>
+</body>
+</html>
