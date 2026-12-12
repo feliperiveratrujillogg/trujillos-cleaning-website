@@ -682,7 +682,7 @@ body.sr-open{overflow:hidden}
 .ca-grid .sr-field.sr-field--half{grid-column:span 1}
 @media (max-width:640px){
   .ca-grid{grid-template-columns:1fr}
-  .ca-grid .sr-field.sr-field--half{grid-column:span 1}
+  .ca-grid .sr-field,.ca-grid .sr-fieldset,.ca-grid .sr-field.sr-field--half{grid-column:1 / -1}
 }
 
 /* ============ REVEAL ANIMATIONS ============ */
@@ -1133,7 +1133,7 @@ body.sr-open{overflow:hidden}
       </div>
 
       <div class="careers-card reveal">
-        <p>Interested in working with us? Apply below and we'll be in touch.</p>
+        <p><strong>We're hiring full time detailing and pressure washing techs.</strong> No experience needed, we'll train you. Apply below and we'll be in touch.</p>
         <button class="btn btn-primary js-careers" type="button">
           Apply for a Job
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
@@ -1404,6 +1404,10 @@ body.sr-open{overflow:hidden}
     <div id="careersFormWrap">
       <h3 id="caTitle">Apply for a Job</h3>
       <p class="sr-sub">Tell us a bit about yourself and we'll be in touch.</p>
+      <div class="sr-special">
+        <strong>Now Hiring: Detailing &amp; Pressure Washing Tech</strong>
+        <span>Full time. No experience needed, we'll train you. Car detailing, pressure washing and window cleaning around Savannah.</span>
+      </div>
 
       <form id="careersForm" novalidate>
         <div class="ca-grid">
@@ -2114,6 +2118,10 @@ const SITE_CONFIG = {
         if (menu.classList.contains("open")) setMenu(false);
       });
     });
+    /* Hiring ad link: trujilloscleaning.com/?apply opens the job application right away */
+    var caFromAd = false;
+    try { caFromAd = new URLSearchParams(location.search).has("apply"); } catch (e) {}
+    if (caFromAd) setTimeout(caOpen, 50);
     document.getElementById("caCloseBtn").addEventListener("click", caClose);
     document.getElementById("caDone").addEventListener("click", caClose);
     caOverlay.addEventListener("click", function (e) { if (e.target === caOverlay) caClose(); });
@@ -2171,6 +2179,7 @@ const SITE_CONFIG = {
       if (endpoint) {
         var fd = new FormData();
         fd.append("name", caName.value.trim());
+        fd.append("applicationSource", caFromAd ? "Hiring ad link" : "Website careers section");
         fd.append("phone", caPhone.value.trim());
         fd.append("email", caEmail.value.trim());
         fd.append("availability", caAvailability.value.trim());
