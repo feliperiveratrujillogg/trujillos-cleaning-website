@@ -1427,6 +1427,10 @@ body.sr-open{overflow:hidden}
             <label for="caAvailability">Availability</label>
             <input class="sr-input" id="caAvailability" name="availability" type="text" placeholder="e.g. Weekdays, mornings only" required>
           </div>
+          <div class="sr-field sr-field--half">
+            <label for="caAge">Age</label>
+            <input class="sr-input" id="caAge" name="age" type="number" inputmode="numeric" min="14" max="99" placeholder="e.g. 19" required>
+          </div>
           <fieldset class="sr-fieldset" id="caTransportSet">
             <legend>Do you have reliable transportation?</legend>
             <div class="sr-choices">
@@ -2076,6 +2080,7 @@ const SITE_CONFIG = {
     var caEmail = document.getElementById("caEmail");
     var caAvailability = document.getElementById("caAvailability");
     var caTransportSet = document.getElementById("caTransportSet");
+    var caAge = document.getElementById("caAge");
     var caExperience = document.getElementById("caExperience");
     var caWhy = document.getElementById("caWhy");
     var caResume = document.getElementById("caResume");
@@ -2093,7 +2098,7 @@ const SITE_CONFIG = {
       caSubmit.disabled = false;
       caSubmit.textContent = "Submit Application";
       caError.classList.remove("show");
-      [caName, caPhone, caEmail, caAvailability, caWhy, caResume].forEach(function (el) { el.classList.remove("invalid"); });
+      [caName, caPhone, caEmail, caAvailability, caAge, caWhy, caResume].forEach(function (el) { el.classList.remove("invalid"); });
       caTransportSet.classList.remove("invalid");
       caShowedSuccess = false;
     }
@@ -2136,7 +2141,7 @@ const SITE_CONFIG = {
 
     function caClearInvalid() {
       caError.classList.remove("show");
-      [caName, caPhone, caEmail, caAvailability, caWhy, caResume].forEach(function (el) { el.classList.remove("invalid"); });
+      [caName, caPhone, caEmail, caAvailability, caAge, caWhy, caResume].forEach(function (el) { el.classList.remove("invalid"); });
       caTransportSet.classList.remove("invalid");
     }
 
@@ -2148,6 +2153,8 @@ const SITE_CONFIG = {
       if (digits.length < 10 || digits.length > 15) { caPhone.classList.add("invalid"); bad.push(caPhone); }
       if (!caEmail.value.trim() || !caEmail.checkValidity()) { caEmail.classList.add("invalid"); bad.push(caEmail); }
       if (!caAvailability.value.trim()) { caAvailability.classList.add("invalid"); bad.push(caAvailability); }
+      var caAgeNum = parseInt(caAge.value, 10);
+      if (!(caAgeNum >= 14 && caAgeNum <= 99)) { caAge.classList.add("invalid"); bad.push(caAge); }
       if (!caRadioValue("transportation")) { caTransportSet.classList.add("invalid"); bad.push(caTransportSet.querySelector("input")); }
       if (!caWhy.value.trim()) { caWhy.classList.add("invalid"); bad.push(caWhy); }
       var resumeTooBig = caResume.files && caResume.files[0] && caResume.files[0].size > 10 * 1024 * 1024;
@@ -2183,6 +2190,7 @@ const SITE_CONFIG = {
         fd.append("phone", caPhone.value.trim());
         fd.append("email", caEmail.value.trim());
         fd.append("availability", caAvailability.value.trim());
+        fd.append("age", caAge.value.trim());
         fd.append("transportation", caRadioValue("transportation"));
         fd.append("experience", caExperience.value.trim());
         fd.append("why", caWhy.value.trim());
@@ -2201,6 +2209,8 @@ const SITE_CONFIG = {
         }).then(function (res) {
           if (!res.ok) throw new Error("HTTP " + res.status);
           caSuccessText.textContent = "Thanks for applying to Trujillo's Cleaning Services. We'll review your application and reach out if it looks like a good fit.";
+          /* Tell Meta an application was sent (hiring ads optimize for this) */
+          try { if (typeof fbq === "function") fbq("track", "SubmitApplication"); } catch (e) {}
           caFormWrap.hidden = true;
           caSuccess.hidden = false;
           caShowedSuccess = true;
@@ -2221,6 +2231,7 @@ const SITE_CONFIG = {
         lines.push("Phone: " + caPhone.value.trim());
         lines.push("Email: " + caEmail.value.trim());
         lines.push("Availability: " + caAvailability.value.trim());
+        lines.push("Age: " + caAge.value.trim());
         lines.push("Reliable transportation: " + caRadioValue("transportation"));
         if (caExperience.value.trim()) lines.push("Experience: " + caExperience.value.trim());
         lines.push("Why they want to join: " + caWhy.value.trim());
