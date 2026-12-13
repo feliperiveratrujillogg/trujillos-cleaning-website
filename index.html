@@ -2096,7 +2096,7 @@ const SITE_CONFIG = {
       caFormWrap.hidden = false;
       caSuccess.hidden = true;
       caSubmit.disabled = false;
-      caSubmit.textContent = "Submit Application";
+      caSubmit.textContent = caT("Submit Application", "Enviar Solicitud");
       caError.classList.remove("show");
       [caName, caPhone, caEmail, caAvailability, caAge, caWhy, caResume].forEach(function (el) { el.classList.remove("invalid"); });
       caTransportSet.classList.remove("invalid");
@@ -2127,6 +2127,44 @@ const SITE_CONFIG = {
     var caFromAd = false;
     try { caFromAd = new URLSearchParams(location.search).has("apply"); } catch (e) {}
     if (caFromAd) setTimeout(caOpen, 50);
+    /* Spanish version of the job form: ?apply=es (Spanish hiring ad) */
+    var caES = false;
+    try {
+      var caQS = new URLSearchParams(location.search);
+      caES = (caQS.get("apply") || "").toLowerCase() === "es" || (caQS.get("lang") || "").toLowerCase() === "es";
+    } catch (e) {}
+    var caT = function (en, es) { return caES ? es : en; };
+    if (caES) {
+      var caSet = function (sel, html) { var el = caOverlay.querySelector(sel); if (el) el.innerHTML = html; };
+      caOverlay.querySelector(".sr-modal").setAttribute("lang", "es");
+      caSet("#caTitle", "Solicitud de Empleo");
+      caSet("#careersFormWrap .sr-sub", "Cuéntanos un poco sobre ti y te contactaremos.");
+      caSet("#careersFormWrap .sr-special strong", "Estamos Contratando: Técnico de Detallado y Lavado a Presión");
+      caSet("#careersFormWrap .sr-special span", "Tiempo completo. No necesitas experiencia, nosotros te entrenamos. Detallado de autos, lavado a presión y limpieza de ventanas en el área de Savannah.");
+      caSet('label[for="caName"]', "Nombre completo");
+      caSet('label[for="caPhone"]', "Número de teléfono");
+      caSet('label[for="caEmail"]', "Correo electrónico");
+      caSet('label[for="caAvailability"]', "Disponibilidad");
+      caSet('label[for="caAge"]', "Edad");
+      caSet("#caTransportSet legend", "¿Tienes transporte confiable?");
+      caSet('#caTransportSet input[value="Yes"] + span', "Sí");
+      caSet('label[for="caExperience"]', 'Experiencia previa en limpieza o detallado <span class="sr-optional">(opcional)</span>');
+      caSet('label[for="caWhy"]', "¿Por qué quieres unirte a nuestro equipo?");
+      caSet('label[for="caResume"]', 'Currículum <span class="sr-optional">(opcional)</span>');
+      caSet("#caResume + .sr-hint", "PDF, documento de Word o imagen, hasta 10MB.");
+      caSet('label[for="caNote"]', '¿Algo más que quieras que sepamos? <span class="sr-optional">(opcional)</span>');
+      caSet(".sr-sms-opt > span", '<span class="sr-optional">(Opcional)</span> Acepto recibir mensajes de texto de Trujillo\'s Cleaning Services LLC al número indicado sobre mi solicitud. La frecuencia de los mensajes varía. Pueden aplicarse tarifas de mensajes y datos. Responde STOP para cancelar o HELP para recibir ayuda. El consentimiento no es una condición de empleo. No compartimos la información de suscripción móvil con terceros para fines de marketing. Consulta nuestros <a href="/terms-of-service.html" target="_blank" rel="noopener">Términos de Servicio</a> y nuestra <a href="/privacy-policy.html" target="_blank" rel="noopener">Política de Privacidad</a>.');
+      caSet("#careersForm .sr-consent", 'Al enviar, aceptas nuestros <a href="/terms-of-service.html" target="_blank" rel="noopener">Términos de Servicio</a> y nuestra <a href="/privacy-policy.html" target="_blank" rel="noopener">Política de Privacidad</a>. Trujillo\'s Cleaning Services LLC puede contactarte por teléfono o correo electrónico sobre tu solicitud.');
+      caSet("#caSuccessTitle", "¡Solicitud recibida!");
+      caSet("#caDone", "Listo");
+      caOverlay.querySelector("#caCloseBtn").setAttribute("aria-label", "Cerrar solicitud");
+      caAvailability.placeholder = "Ej. Entre semana, solo mañanas";
+      caAge.placeholder = "Ej. 19";
+      caExperience.placeholder = "Cuéntanos sobre cualquier experiencia relevante…";
+      caWhy.placeholder = "Cuéntanos un poco sobre ti…";
+      caNote.placeholder = "Agrega una nota…";
+      caSubmit.textContent = "Enviar Solicitud";
+    }
     document.getElementById("caCloseBtn").addEventListener("click", caClose);
     document.getElementById("caDone").addEventListener("click", caClose);
     caOverlay.addEventListener("click", function (e) { if (e.target === caOverlay) caClose(); });
@@ -2160,10 +2198,10 @@ const SITE_CONFIG = {
       var resumeTooBig = caResume.files && caResume.files[0] && caResume.files[0].size > 10 * 1024 * 1024;
       if (resumeTooBig) { caResume.classList.add("invalid"); bad.push(caResume); }
       if (bad.length) {
-        caError.textContent = "Please complete the highlighted fields" +
-          (caPhone.classList.contains("invalid") ? " (phone number should have at least 10 digits)" : "") +
-          (!caEmail.checkValidity() ? " (please enter a valid email)" : "") +
-          (resumeTooBig ? " (resume is over 10MB — please choose a smaller file)" : "") + ".";
+        caError.textContent = caT("Please complete the highlighted fields", "Por favor completa los campos marcados") +
+          (caPhone.classList.contains("invalid") ? caT(" (phone number should have at least 10 digits)", " (el teléfono debe tener al menos 10 dígitos)") : "") +
+          (!caEmail.checkValidity() ? caT(" (please enter a valid email)", " (ingresa un correo válido)") : "") +
+          (resumeTooBig ? caT(" (resume is over 10MB — please choose a smaller file)", " (el currículum pesa más de 10MB, elige un archivo más pequeño)") : "") + ".";
         caError.classList.add("show");
         if (bad[0] && bad[0].focus) bad[0].focus();
         return false;
@@ -2180,13 +2218,14 @@ const SITE_CONFIG = {
       var hasResume = !!(caResume.files && caResume.files[0]);
       caSubmitting = true;
       caSubmit.disabled = true;
-      caSubmit.textContent = "Sending…";
+      caSubmit.textContent = caT("Sending…", "Enviando…");
       caError.classList.remove("show");
 
       if (endpoint) {
         var fd = new FormData();
         fd.append("name", caName.value.trim());
-        fd.append("applicationSource", caFromAd ? "Hiring ad link" : "Website careers section");
+        fd.append("applicationSource", caFromAd ? (caES ? "Spanish hiring ad link" : "Hiring ad link") : "Website careers section");
+        fd.append("language", caES ? "Spanish" : "English");
         fd.append("phone", caPhone.value.trim());
         fd.append("email", caEmail.value.trim());
         fd.append("availability", caAvailability.value.trim());
@@ -2199,7 +2238,7 @@ const SITE_CONFIG = {
         fd.append("submittedAt", new Date().toISOString());
         fd.append("page", location.href);
         fd.append("formType", "Job Application");
-        fd.append("_subject", "New Job Application — Trujillo's Cleaning");
+        fd.append("_subject", caES ? "New Job Application (Spanish) — Trujillo's Cleaning" : "New Job Application — Trujillo's Cleaning");
         if (hasResume) fd.append("resume", caResume.files[0]);
 
         fetch(endpoint, {
@@ -2208,7 +2247,7 @@ const SITE_CONFIG = {
           body: fd
         }).then(function (res) {
           if (!res.ok) throw new Error("HTTP " + res.status);
-          caSuccessText.textContent = "Thanks for applying to Trujillo's Cleaning Services. We'll review your application and reach out if it looks like a good fit.";
+          caSuccessText.textContent = caT("Thanks for applying to Trujillo's Cleaning Services. We'll review your application and reach out if it looks like a good fit.", "Gracias por aplicar a Trujillo's Cleaning Services. Revisaremos tu solicitud y te contactaremos si eres buen candidato.");
           /* Tell Meta an application was sent (hiring ads optimize for this) */
           try { if (typeof fbq === "function") fbq("track", "SubmitApplication"); } catch (e) {}
           caFormWrap.hidden = true;
@@ -2216,17 +2255,17 @@ const SITE_CONFIG = {
           caShowedSuccess = true;
           document.getElementById("caDone").focus();
         }).catch(function () {
-          caError.textContent = "Something went wrong sending your application. Please try again, or call us at " + SITE_CONFIG.phones.general.display + ".";
+          caError.textContent = caT("Something went wrong sending your application. Please try again, or call us at ", "Hubo un problema al enviar tu solicitud. Intenta de nuevo o llámanos al ") + SITE_CONFIG.phones.general.display + ".";
           caError.classList.add("show");
         }).finally(function () {
           caSubmitting = false;
           caSubmit.disabled = false;
-          caSubmit.textContent = "Submit Application";
+          caSubmit.textContent = caT("Submit Application", "Enviar Solicitud");
         });
       } else {
         /* No endpoint configured — hand off via text message. Resumes
            can't ride along on an sms: link, so we flag that clearly. */
-        var lines = ["Job Application"];
+        var lines = [caES ? "Job Application (Spanish)" : "Job Application"];
         lines.push("Name: " + caName.value.trim());
         lines.push("Phone: " + caPhone.value.trim());
         lines.push("Email: " + caEmail.value.trim());
@@ -2238,15 +2277,15 @@ const SITE_CONFIG = {
         if (caNote.value.trim()) lines.push("Note: " + caNote.value.trim());
         if (hasResume) lines.push("Resume: not attached — please email it separately");
         var href = "sms:" + SITE_CONFIG.phones.general.tel + "?&body=" + encodeURIComponent(lines.join("\n"));
-        caSuccessText.textContent = "We opened your messaging app with your application details filled in — just press Send." +
-          (hasResume ? " Your resume couldn't be attached to the text automatically — please email it to " + SITE_CONFIG.email + "." : "");
+        caSuccessText.textContent = caT("We opened your messaging app with your application details filled in — just press Send.", "Abrimos tu app de mensajes con los datos de tu solicitud, solo presiona Enviar.") +
+          (hasResume ? caT(" Your resume couldn't be attached to the text automatically — please email it to ", " No pudimos adjuntar tu currículum al mensaje, envíalo por correo a ") + SITE_CONFIG.email + "." : "");
         caFormWrap.hidden = true;
         caSuccess.hidden = false;
         caShowedSuccess = true;
         document.getElementById("caDone").focus();
         caSubmitting = false;
         caSubmit.disabled = false;
-        caSubmit.textContent = "Submit Application";
+        caSubmit.textContent = caT("Submit Application", "Enviar Solicitud");
         window.location.href = href;
       }
     });
