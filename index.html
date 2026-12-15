@@ -2140,7 +2140,7 @@ const SITE_CONFIG = {
     if (caHouse && !caES) {
       var caSetEn = function (sel, html) { var el = caOverlay.querySelector(sel); if (el) el.innerHTML = html; };
       caSetEn("#careersFormWrap .sr-special strong", "Now Hiring: House Cleaners");
-      caSetEn("#careersFormWrap .sr-special span", "Full time. No experience needed, we'll train you. House cleaning around Savannah.");
+      caSetEn("#careersFormWrap .sr-special span", "Full time. No experience needed, we'll train you. House cleaning around Savannah.<br><b>Requirements:</b> 18 or older and your own reliable transportation.");
     }
     if (caES) {
       var caSet = function (sel, html) { var el = caOverlay.querySelector(sel); if (el) el.innerHTML = html; };
@@ -2151,7 +2151,7 @@ const SITE_CONFIG = {
       caSet("#careersFormWrap .sr-special span", "Tiempo completo. No necesitas experiencia, nosotros te entrenamos. Detallado de autos, lavado a presión y limpieza de ventanas en el área de Savannah.");
       if (caHouse) {
         caSet("#careersFormWrap .sr-special strong", "Estamos Contratando: Limpieza de Casas");
-        caSet("#careersFormWrap .sr-special span", "Tiempo completo. No necesitas experiencia, nosotros te entrenamos. Limpieza de casas en el área de Savannah.");
+        caSet("#careersFormWrap .sr-special span", "Tiempo completo. No necesitas experiencia, nosotros te entrenamos. Limpieza de casas en el área de Savannah.<br><b>Requisitos:</b> tener 18 años o más y transporte propio confiable. Solo personas serias y puntuales.");
       }
       caSet('label[for="caName"]', "Nombre completo");
       caSet('label[for="caPhone"]', "Número de teléfono");
@@ -2206,6 +2206,17 @@ const SITE_CONFIG = {
       var caAgeNum = parseInt(caAge.value, 10);
       if (!(caAgeNum >= 14 && caAgeNum <= 99)) { caAge.classList.add("invalid"); bad.push(caAge); }
       if (!caRadioValue("transportation")) { caTransportSet.classList.add("invalid"); bad.push(caTransportSet.querySelector("input")); }
+      /* House cleaner job has hard requirements: 18+ and own transportation */
+      if (caHouse && bad.length === 0) {
+        var caReq = [];
+        if (caAgeNum < 18) { caAge.classList.add("invalid"); caReq.push(caT("you must be 18 or older", "debes tener 18 años o más")); }
+        if (caRadioValue("transportation") !== "Yes") { caTransportSet.classList.add("invalid"); caReq.push(caT("you need your own reliable transportation", "necesitas transporte propio confiable")); }
+        if (caReq.length) {
+          caError.textContent = caT("Sorry, for this position ", "Lo sentimos, para este puesto ") + caReq.join(caT(" and ", " y ")) + ".";
+          caError.classList.add("show");
+          return false;
+        }
+      }
       if (!caWhy.value.trim()) { caWhy.classList.add("invalid"); bad.push(caWhy); }
       var resumeTooBig = caResume.files && caResume.files[0] && caResume.files[0].size > 10 * 1024 * 1024;
       if (resumeTooBig) { caResume.classList.add("invalid"); bad.push(caResume); }
