@@ -2134,6 +2134,14 @@ const SITE_CONFIG = {
       caES = (caQS.get("apply") || "").toLowerCase() === "es" || (caQS.get("lang") || "").toLowerCase() === "es";
     } catch (e) {}
     var caT = function (en, es) { return caES ? es : en; };
+    /* House cleaning job: ?apply=es&puesto=casas (house cleaner hiring ads) */
+    var caHouse = false;
+    try { caHouse = ["casas", "house", "limpieza"].indexOf((new URLSearchParams(location.search).get("puesto") || "").toLowerCase()) !== -1; } catch (e) {}
+    if (caHouse && !caES) {
+      var caSetEn = function (sel, html) { var el = caOverlay.querySelector(sel); if (el) el.innerHTML = html; };
+      caSetEn("#careersFormWrap .sr-special strong", "Now Hiring: House Cleaners");
+      caSetEn("#careersFormWrap .sr-special span", "Full time. No experience needed, we'll train you. House cleaning around Savannah.");
+    }
     if (caES) {
       var caSet = function (sel, html) { var el = caOverlay.querySelector(sel); if (el) el.innerHTML = html; };
       caOverlay.querySelector(".sr-modal").setAttribute("lang", "es");
@@ -2141,6 +2149,10 @@ const SITE_CONFIG = {
       caSet("#careersFormWrap .sr-sub", "Cuéntanos un poco sobre ti y te contactaremos.");
       caSet("#careersFormWrap .sr-special strong", "Estamos Contratando: Técnico de Detallado y Lavado a Presión");
       caSet("#careersFormWrap .sr-special span", "Tiempo completo. No necesitas experiencia, nosotros te entrenamos. Detallado de autos, lavado a presión y limpieza de ventanas en el área de Savannah.");
+      if (caHouse) {
+        caSet("#careersFormWrap .sr-special strong", "Estamos Contratando: Limpieza de Casas");
+        caSet("#careersFormWrap .sr-special span", "Tiempo completo. No necesitas experiencia, nosotros te entrenamos. Limpieza de casas en el área de Savannah.");
+      }
       caSet('label[for="caName"]', "Nombre completo");
       caSet('label[for="caPhone"]', "Número de teléfono");
       caSet('label[for="caEmail"]', "Correo electrónico");
@@ -2226,6 +2238,7 @@ const SITE_CONFIG = {
         fd.append("name", caName.value.trim());
         fd.append("applicationSource", caFromAd ? (caES ? "Spanish hiring ad link" : "Hiring ad link") : "Website careers section");
         fd.append("language", caES ? "Spanish" : "English");
+        fd.append("position", caHouse ? "House Cleaner" : "Detailing & Pressure Washing Tech");
         fd.append("phone", caPhone.value.trim());
         fd.append("email", caEmail.value.trim());
         fd.append("availability", caAvailability.value.trim());
@@ -2238,7 +2251,7 @@ const SITE_CONFIG = {
         fd.append("submittedAt", new Date().toISOString());
         fd.append("page", location.href);
         fd.append("formType", "Job Application");
-        fd.append("_subject", caES ? "New Job Application (Spanish) — Trujillo's Cleaning" : "New Job Application — Trujillo's Cleaning");
+        fd.append("_subject", "New Job Application" + (caHouse ? " (House Cleaner" + (caES ? ", Spanish)" : ")") : (caES ? " (Spanish)" : "")) + " — Trujillo's Cleaning");
         if (hasResume) fd.append("resume", caResume.files[0]);
 
         fetch(endpoint, {
@@ -2265,7 +2278,7 @@ const SITE_CONFIG = {
       } else {
         /* No endpoint configured — hand off via text message. Resumes
            can't ride along on an sms: link, so we flag that clearly. */
-        var lines = [caES ? "Job Application (Spanish)" : "Job Application"];
+        var lines = [(caHouse ? "House Cleaner " : "") + (caES ? "Job Application (Spanish)" : "Job Application")];
         lines.push("Name: " + caName.value.trim());
         lines.push("Phone: " + caPhone.value.trim());
         lines.push("Email: " + caEmail.value.trim());
