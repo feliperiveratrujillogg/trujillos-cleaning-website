@@ -1246,14 +1246,15 @@ body.sr-open{overflow:hidden}
           </select>
         </div>
 
+        <!-- Christmas special ($31 off first detail or house wash): shown automatically until the end of Dec 25, 2026 (Eastern), then hides itself -->
+        <div class="sr-xmas" id="srXmas" hidden>
+          <span class="sr-xmas-title">&#127876; Christmas Special: $31 Off Your First <span id="srXmasWhat">Detail</span></span>
+          <span class="sr-xmas-sub">First-time customers only. Ends December 25.</span>
+          <label class="sr-xmas-check"><input type="checkbox" id="srXmasClaim" name="christmasSpecial" value="Yes"><span>Yes, I want $31 off my first <span id="srXmasWhat2">detail</span></span></label>
+        </div>
+
         <!-- Car Detailing questions (shown only for Car Detailing) -->
         <div id="srCarFields" hidden>
-          <!-- Christmas special: shown automatically until the end of Dec 25, 2026 (Eastern), then hides itself -->
-          <div class="sr-xmas" id="srXmas" hidden>
-            <span class="sr-xmas-title">&#127876; Christmas Special: $31 Off Your First Detail</span>
-            <span class="sr-xmas-sub">First-time customers only. Ends December 25.</span>
-            <label class="sr-xmas-check"><input type="checkbox" id="srXmasClaim" name="christmasSpecial" value="Yes"><span>Yes, I want $31 off my first detail</span></label>
-          </div>
           <div class="sr-field">
             <label for="srVehicle">What kind of vehicle do you have?</label>
             <input class="sr-input" id="srVehicle" name="vehicle" type="text" placeholder="e.g. 2025 Ford F-150" autocomplete="off">
@@ -1767,16 +1768,19 @@ const SITE_CONFIG = {
       try { sp = (new URLSearchParams(location.search).get("special") || "").toLowerCase(); } catch (e) {}
       if (sp !== "christmas" && sp !== "31") return;
       var live = srXmasLive();
+      var house = false;
+      try { house = ["housewash", "house", "pressure"].indexOf((new URLSearchParams(location.search).get("service") || "").toLowerCase()) !== -1; } catch (e) {}
       if (live) {
         document.getElementById("srTitle").textContent = "Claim Your $31 Off";
         document.getElementById("srSub").textContent = "Answer a few quick questions and we'll text you to lock in your appointment.";
       }
       setTimeout(function () {
-        srService.value = "Car Detailing";
+        srService.value = house ? "Pressure Washing" : "Car Detailing";
         srService.dispatchEvent(new Event("change"));
+        if (house) { var hs = srForm.querySelector('input[name="pressureAreas"][value="House / Siding"]'); if (hs) hs.checked = true; }
         if (live) srXmasClaim.checked = true;
         srOpen();
-        if (srVehicle) srVehicle.focus();
+        if (!house && srVehicle) srVehicle.focus();
       }, 50);
     })();
 
@@ -1802,8 +1806,11 @@ const SITE_CONFIG = {
       var isInterior = srService.value === "Interior Home Cleaning";
 
       srCarFields.hidden = !isCar;
-      srXmas.hidden = !(isCar && srXmasLive());
-      if (!isCar || !srXmasLive()) srXmasClaim.checked = false;
+      var xmasOk = (isCar || isPressure) && srXmasLive();
+      srXmas.hidden = !xmasOk;
+      if (!xmasOk) srXmasClaim.checked = false;
+      document.getElementById("srXmasWhat").textContent = isPressure ? "House Wash" : "Detail";
+      document.getElementById("srXmasWhat2").textContent = isPressure ? "house wash" : "detail";
       srWindowFields.hidden = !isWindow;
       srPressureFields.hidden = !isPressure;
       srInteriorFields.hidden = !isInterior;
@@ -1937,7 +1944,7 @@ const SITE_CONFIG = {
         data.petHair = srRadioValue("petHair");
         data.stains = srRadioValue("stains");
         data.additionalServices = srAddons.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
-        if (srXmasClaim.checked && srXmasLive()) data.christmasSpecial = "Yes, claimed $31 off first detail";
+        if (srXmasClaim.checked && srXmasLive()) data.christmasSpecial = "Yes, claimed $31 off first " + (srService.value === "Pressure Washing" ? "house wash" : "detail");
       }
       if (srService.value === "Window Cleaning") {
         data.windowCount = srWindowCount.value.trim();
@@ -1977,7 +1984,7 @@ const SITE_CONFIG = {
     function srBuildSms(data) {
       var lines = ["Service Request — " + data.service];
       if (data.special) lines.push("Offer: " + data.special);
-      if (data.christmasSpecial) lines.push("Christmas special: $31 off first detail (claimed)");
+      if (data.christmasSpecial) lines.push("Christmas special: " + data.christmasSpecial.replace("Yes, claimed ", "") + " (claimed)");
       if (data.service === "Car Detailing") {
         lines.push("Vehicle: " + data.vehicle);
         lines.push("Pet hair: " + data.petHair);
