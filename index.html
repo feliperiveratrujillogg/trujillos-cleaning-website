@@ -1768,8 +1768,7 @@ const SITE_CONFIG = {
       try { sp = (new URLSearchParams(location.search).get("special") || "").toLowerCase(); } catch (e) {}
       if (sp !== "christmas" && sp !== "31") return;
       var live = srXmasLive();
-      var house = false;
-      try { house = ["housewash", "house", "pressure"].indexOf((new URLSearchParams(location.search).get("service") || "").toLowerCase()) !== -1; } catch (e) {}
+      var house = false; /* $31 off is detailing only */
       if (live) {
         document.getElementById("srTitle").textContent = "Claim Your $31 Off";
         document.getElementById("srSub").textContent = "Answer a few quick questions and we'll text you to lock in your appointment.";
@@ -1781,6 +1780,20 @@ const SITE_CONFIG = {
         if (live) srXmasClaim.checked = true;
         srOpen();
         if (!house && srVehicle) srVehicle.focus();
+      }, 50);
+    })();
+
+    /* House wash ad link: trujilloscleaning.com/?service=housewash opens the form with
+       Pressure Washing and House / Siding picked (no offer). */
+    (function () {
+      var sp = null, sv = null;
+      try { var q = new URLSearchParams(location.search); sp = (q.get("special") || "").toLowerCase(); sv = (q.get("service") || "").toLowerCase(); } catch (e) {}
+      if (sp || ["housewash", "house", "pressure"].indexOf(sv) === -1) return;
+      setTimeout(function () {
+        srService.value = "Pressure Washing";
+        srService.dispatchEvent(new Event("change"));
+        var hs = srForm.querySelector('input[name="pressureAreas"][value="House / Siding"]'); if (hs) hs.checked = true;
+        srOpen();
       }, 50);
     })();
 
@@ -1806,7 +1819,7 @@ const SITE_CONFIG = {
       var isInterior = srService.value === "Interior Home Cleaning";
 
       srCarFields.hidden = !isCar;
-      var xmasOk = (isCar || isPressure) && srXmasLive();
+      var xmasOk = isCar && srXmasLive();
       srXmas.hidden = !xmasOk;
       if (!xmasOk) srXmasClaim.checked = false;
       document.getElementById("srXmasWhat").textContent = isPressure ? "House Wash" : "Detail";
