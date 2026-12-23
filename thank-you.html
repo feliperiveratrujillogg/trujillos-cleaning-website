@@ -1,6 +1,13 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script>
+  /* GHL forms redirect here from inside the Request Service popup. If this page
+     loaded inside that frame, take over the whole window instead; conversions
+     only fire on the full-window load so each lead counts once. */
+  var tcFramed = false; try { tcFramed = window.top !== window.self; } catch (e) { tcFramed = true; }
+  if (tcFramed) { try { window.top.location.replace(location.href); } catch (e) {} }
+</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Request Received — Trujillo's Cleaning Services</title>
@@ -29,7 +36,7 @@
      successful Request Service submission, so a visit here is itself
      the conversion signal (works both for this event-based snippet and
      for a URL-based "page load" conversion action pointed at /thank-you.html). */
-  gtag('event', 'conversion', {'send_to': 'AW-18403354651/HYOjCOzjzekcEJvQs8dE'});
+  if (!tcFramed) gtag('event', 'conversion', {'send_to': 'AW-18403354651/HYOjCOzjzekcEJvQs8dE'});
 </script>
 <!-- Meta Pixel — consent-gated the same way as Google above: it loads
      but sends nothing until the visitor accepts the cookie notice. -->
@@ -46,7 +53,7 @@
   fbq('init', '1354750246733750');
   fbq('track', 'PageView');
   /* Same as the Google conversion above: landing here means a request was sent. */
-  fbq('track', 'Lead');
+  if (!tcFramed) fbq('track', 'Lead');
 </script>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
