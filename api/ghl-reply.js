@@ -508,6 +508,11 @@ module.exports = function (req, res) {
   res.setHeader('Content-Type', 'application/json');
   function done(code, obj) { res.statusCode = code; res.end(JSON.stringify(obj)); }
   if (req.method === 'GET' && /catalog=1/.test(req.url || '')) {   // check what prices the bot sees (no secrets)
+    if (/raw=1/.test(req.url)) return urable('/products?limit=100').then(function (j) {   // field names only, to map prices
+      var d = (j && j.data) || []; var pet = d.find(function (x) { return /pet/i.test(x.name || ''); }) || d[0] || {};
+      var safe = {}; Object.keys(pet).forEach(function (k) { var v = pet[k]; safe[k] = (v && typeof v === 'object') ? JSON.stringify(v).slice(0, 300) : v; });
+      done(200, { keys: Object.keys(pet), sample: safe });
+    });
     return kv(['DEL', 'truj:catalog']).then(getCatalog).then(function (c) { done(200, { catalog: c }); });
   }
   if (req.method !== 'POST') return done(405, { error: 'POST only' });
