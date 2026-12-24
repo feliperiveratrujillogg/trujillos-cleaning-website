@@ -119,6 +119,46 @@ function askAbraham(ctx, input) {
     });
   });
 }
+function askQuestion(ctx, input) {
+  var q = String(input.question || '').trim();
+  if (!q) return Promise.resolve({ ok: false, error: 'empty question' });
+  return kv(['INCR', 'truj:approval:seq']).then(function (n) {
+    var code = String(((+n || 1) - 1) % 99 + 1);
+    var name = [ctx.firstName, ctx.lastName].join(' ').trim() || 'Customer';
+    var p = { type: 'q', code: code, contactId: ctx.contactId, name: name, phone: ctx.phone, question: q, created: Date.now() };
+    var msg = 'Question #' + code + ' from ' + name + ' ' + fmtPhone(ctx.phone) + ' (' + (ctx.service || 'website lead') + ')\n' + q +
+      '\n\nJust text back the answer and I\'ll reply to them.';
+    return Promise.all([
+      kv(['SET', 'truj:approval:' + code, JSON.stringify(p), 'EX', String(HOLD_HOURS * 3600)]),
+      kv(['SET', 'truj:approval:last', code, 'EX', String(HOLD_HOURS * 3600)]),
+      approverContactId().then(function (aid) { return aid ? sendSms(aid, msg) : { __status: 'no approver' }; })
+    ]).then(function (r) {
+      ctx.askedAbraham = true;
+      return r[2] && r[2].__status ? { ok: false, error: 'could not text Abraham' } : { ok: true, note: 'Sent to Abraham. Wait for his answer, do not guess.' };
+    });
+  });
+}
+function priceOf(x) {
+  var v = x.price != null ? x.price : x.unitPrice != null ? x.unitPrice : x.rate != null ? x.rate : x.amount;
+  if (v && typeof v === 'object') v = v.amount != null ? v.amount : v.value;
+  return v == null ? null : Number(v);
+}
+function getCatalog() {   // Urable products/services with prices, cached 30 min
+  return kv(['GET', 'truj:catalog']).then(function (c) {
+    if (c) return c;
+    if (!process.env.URABLE_BOOKING_KEY) return '';
+    return urable('/products?limit=100').then(function (j) {
+      var list = ((j && j.data) || []).filter(function (x) { return x && x.name && !x.archived && x.active !== false; });
+      var txt = list.map(function (x) {
+        var pr = priceOf(x);
+        return '- ' + x.name + (x.category && x.category.name ? ' [' + x.category.name + ']' : '') + (pr != null && !isNaN(pr) ? ': $' + pr : '') + (x.description ? ' (' + String(x.description).slice(0, 120) + ')' : '');
+      }).join('\n');
+      if (txt) kv(['SET', 'truj:catalog', txt, 'EX', '1800']);
+      return txt;
+    }).catch(function () { return ''; });
+  });
+}
+
 function clearApproval(code, contactId) {
   return Promise.all([kv(['DEL', 'truj:approval:' + code]), kv(['HDEL', 'truj:holds', code]), contactId ? kv(['DEL', 'truj:ai:waiting:' + contactId]) : null]);
 }
@@ -206,7 +246,7 @@ var SYSTEM = [
   "PRICES (car detailing, interior + exterior, we come to them):",
   "- Detail starts at $160 for cars and small SUVs, $180 for bigger SUVs, trucks and minivans. If you don't know the vehicle, ask what they drive.",
   "- Seat shampoo $60, carpet shampoo $55, headliner shampoo $45, headlight restoration $75.",
-  "- Pet hair removal is an extra charge depending on how bad it is. We give the price when we see it. Never quote a pet hair number.",
+  "- Pet hair removal and every other add-on: use the CURRENT PRICE LIST FROM URABLE below (it is the source of truth). Pet hair removal is the Urable price as a starting price, it can go up if there's a lot of hair.",
   "- Add the totals correctly when they pick add-ons. Cash, card and Zelle are fine.",
   "- There is no Christmas special anymore. If they ask about a deal, say the Christmas special ended but you can still get them in soon.",
   "- Pressure washing, house washing, windows and house cleaning: don't make up prices. Ask for a couple of photos or rough size, then use hand_off so Abraham sends the quote.",
@@ -220,11 +260,14 @@ var SYSTEM = [
   "- When they say yes to the approved time, call book_job with that exact start, then text a short confirmation with the day, time and total, like Abraham would.",
   "- If book_job fails, tell them you're locking it in and Abraham will confirm shortly, and call hand_off.",
   "",
-  "HAND OFF to Abraham (call hand_off, then send a short natural text like \"Let me check with my brother real quick and I'll text you back\") when:",
+  "WHEN YOU DON'T KNOW SOMETHING (a price that isn't on the list, a discount for multiple cars, whether we do a certain service, anything about the business you're not sure of):",
+  "- NEVER guess and NEVER tell the customer you're checking with someone. Never mention a brother, a boss, a manager, the team or Abraham.",
+  "- Call ask_abraham_question with a short clear question (include the details he needs, like how many cars and what kinds). Abraham answers by text and you'll get his answer.",
+  "- In the same reply, answer whatever parts you DO know. If there's nothing else to say, return an empty message. Don't send \"let me check\" type texts for questions.",
+  "",
+  "HAND OFF (call hand_off and return an EMPTY message, Abraham will text them himself) only when:",
   "- they're upset, complaining, asking for a refund or about damage",
-  "- they want a commercial job, a big fleet, or anything unusual",
-  "- they want a price you don't have",
-  "- you're unsure what they mean after one clarifying question",
+  "- they want a commercial job or a big fleet",
   "",
   "HONESTY: Never claim to be human if they sincerely ask whether they're texting a bot or AI. Say you're Trujillo's scheduling assistant and Abraham can jump in anytime, then hand_off if they want a person.",
   "If they say stop, unsubscribe, wrong number or not interested, reply with nothing (return an empty message) and call hand_off with the reason.",
@@ -258,6 +301,8 @@ var TOOLS = [
       address: { type: 'string' }, total: { type: 'number', description: 'Quoted total if known' },
       notes: { type: 'string', description: 'Anything Abraham should know (pet hair, tight parking, wants mornings)' }
     } } },
+  { name: 'ask_abraham_question', description: 'Quietly text Abraham a question you cannot answer yourself. His answer comes back to you and you then text the customer. The customer never hears about this.',
+    input_schema: { type: 'object', required: ['question'], properties: { question: { type: 'string', description: 'Short and clear, with the details he needs' } } } },
   { name: 'hand_off', description: 'Flag this conversation for Abraham to take over.',
     input_schema: { type: 'object', required: ['reason'], properties: { reason: { type: 'string' } } } }
 ];
@@ -299,6 +344,7 @@ function runTool(ctx, name, input, host) {
     });
   }
   if (name === 'ask_abraham') return askAbraham(ctx, input);
+  if (name === 'ask_abraham_question') return askQuestion(ctx, input);
   if (name === 'hand_off') {
     ctx.handedOff = true;
     return Promise.all([addTags(ctx.contactId, ['needs abraham']), addNote(ctx.contactId, 'Auto texter handed off: ' + input.reason)]).then(function () { return { ok: true }; });
@@ -314,6 +360,7 @@ function think(ctx, history, host, extra) {
     'WHAT THE WEBSITE FORM SAID:\n' + ctx.formInfo + '\n\n' +
     'TEXT CONVERSATION SO FAR (oldest first):\n' + convo + '\n\n' +
     (ctx.statusNote ? 'SCHEDULING STATUS: ' + ctx.statusNote + '\n\n' : '') +
+    (ctx.catalog ? 'CURRENT PRICE LIST FROM URABLE:\n' + ctx.catalog + '\n\n' : '') +
     (extra || 'Write the next text to send to the customer.');
   var messages = [{ role: 'user', content: first }];
   function loop(n) {
@@ -337,7 +384,7 @@ function think(ctx, history, host, extra) {
 /* ---------- lead turn ---------- */
 function loadLead(contactId) {
   return Promise.all([getContact(contactId), getNotes(contactId), getMessages(contactId),
-    kv(['GET', 'truj:ai:waiting:' + contactId]), kv(['GET', 'truj:ai:approved:' + contactId])]).then(function (r) {
+    kv(['GET', 'truj:ai:waiting:' + contactId]), kv(['GET', 'truj:ai:approved:' + contactId]), getCatalog()]).then(function (r) {
     var c = r[0], notes = r[1];
     if (!c) return null;
     var noteTxt = notes.filter(function (n) { return /Service:/.test(n); })[0] || '';   // the latest form
@@ -352,7 +399,7 @@ function loadLead(contactId) {
       service: field('Service') || 'Car Detailing', vehicle: field('Vehicle'),
       addons: field('Add-ons'), petHair: field('Pet hair'),
       formInfo: noteTxt.replace(/<[^>]+>/g, '\n').replace(/\n{2,}/g, '\n').trim() || '(no form details saved)',
-      approved: approved,
+      approved: approved, catalog: r[5] || '',
       statusNote: approved ? 'ABRAHAM APPROVED ' + approved.label + ' (start_iso ' + new Date(approved.start).toISOString() + ', ' + approved.durationMin + ' min). Offer that time; book it if they say yes.'
         : waiting ? 'WAITING ON ABRAHAM to OK ' + waiting.label + '. Do not give the customer a time yet.' : ''
     };
@@ -413,6 +460,16 @@ function handleApprover(approverId, history, host) {
     return kv(['GET', 'truj:approval:' + code]).then(function (raw) {
       if (!raw) return sendSms(approverId, 'Job check #' + code + ' already expired or was handled').then(function () { return { skipped: 'expired' }; });
       var p = JSON.parse(raw);
+      if (p.type === 'q') {
+        var answer = rest || text;
+        return Promise.all([kv(['DEL', 'truj:approval:' + code]), loadLead(p.contactId)]).then(function (r) {
+          var L = r[1]; if (!L) return { error: 'lead not found' };
+          L.ctx.statusNote = (L.ctx.statusNote ? L.ctx.statusNote + ' ' : '') + 'You asked Abraham: "' + p.question + '". His answer: "' + answer + '". Use it. Do not mention that you asked anyone.';
+          return leadTurn(L.ctx, L.history, host, 'You just got the answer to your question. Text the customer the answer naturally, as if you knew it. Then keep the conversation moving toward booking.');
+        }).then(function (out) {
+          return sendSms(approverId, out && out.sent ? 'Sent to ' + p.name.split(' ')[0] : 'Couldn\'t text ' + p.name.split(' ')[0] + ', check GHL').then(function () { return out; });
+        });
+      }
       var decide = YES.test(rest || 'yes') ? Promise.resolve({ start: p.start, label: p.label })
         : NO.test(rest) ? Promise.resolve('no')
         : parseTimeWithClaude(rest, p);
@@ -450,6 +507,9 @@ function handleApprover(approverId, history, host) {
 module.exports = function (req, res) {
   res.setHeader('Content-Type', 'application/json');
   function done(code, obj) { res.statusCode = code; res.end(JSON.stringify(obj)); }
+  if (req.method === 'GET' && /catalog=1/.test(req.url || '')) {   // check what prices the bot sees (no secrets)
+    return kv(['DEL', 'truj:catalog']).then(getCatalog).then(function (c) { done(200, { catalog: c }); });
+  }
   if (req.method !== 'POST') return done(405, { error: 'POST only' });
   if (!process.env.GHL_TOKEN || !process.env.ANTHROPIC_API_KEY) return done(200, { skipped: 'not_configured' });
   if (process.env.AI_PAUSED === '1') return done(200, { skipped: 'paused' });
