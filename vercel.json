@@ -1,3 +1,7 @@
 {
-  "cleanUrls": true
+  "cleanUrls": true,
+  "functions": {
+    "api/ghl-reply.js": { "maxDuration": 60 },
+    "api/slots.js": { "maxDuration": 30 }
+  }
 }
