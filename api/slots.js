@@ -207,13 +207,19 @@ module.exports = function (req, res) {
   Promise.all([
     geocode(address),
     listByStart('jobs', winFrom, winTo),
-    listByStart('events', winFrom, winTo).catch(function () { return []; })
+    listByStart('events', winFrom, winTo).catch(function () { return []; }),
+    kv(['HGETALL', 'truj:holds'])
   ]).then(function (r) {
     var here = r[0];
     var busy = r[1].filter(function (j) { return ['canceled', 'archived', 'quote'].indexOf(String(j.status)) < 0; })
       .map(function (j) { return { start: j.start, end: j.end, addr: addressOf(j) }; });
     var blocks = r[2].filter(function (e) { return ['time off', 'closed', 'meeting', 'other'].indexOf(String(e.type)) >= 0 || e.allDay; })
       .map(function (e) { return { start: e.start, end: e.end, addr: '', block: true }; });
+    // times waiting on Abraham's OK (set by /api/ghl-reply), so two leads don't get the same slot
+    var hv = r[3] || [], skip = q.skipHold || '';
+    for (var hi = 0; hi + 1 < hv.length; hi += 2) {
+      try { var h = JSON.parse(hv[hi + 1]); if (h.exp > now && hv[hi] !== skip && h.contactId !== skip) busy.push({ start: h.start, end: h.end, addr: h.addr || '' }); } catch (e) {}
+    }
     var all = busy.concat(blocks).sort(function (a, b) { return a.start - b.start; });
 
     // geocode job addresses (deduped)

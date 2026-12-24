@@ -4,6 +4,11 @@
    way Abraham texts, offer real open times from /api/slots, and book into Urable when
    the customer says yes. Anything it can't handle gets tagged "needs abraham".
 
+   Abraham approves every time before a customer sees it: the bot texts him a short job
+   rundown from the business number, he replies YES (or a different time), and only then
+   the customer gets the time. His replies come in through the GHL workflow
+   "Team Approvals | Abraham Replied" (contact tagged "team approver") to this same URL.
+
    POST /api/ghl-reply   body: GHL webhook payload (contact_id / contactId, message)
    Env: GHL_TOKEN (Private Integration), ANTHROPIC_API_KEY, URABLE_BOOKING_KEY,
         KV_REST_API_URL / KV_REST_API_TOKEN (already set), optional AI_MODEL, AI_PAUSED=1 */
@@ -13,6 +18,8 @@ var GHL = 'https://services.leadconnectorhq.com';
 var LOCATION_ID = 'x1gFQ8R713qcjYGcMg7U';
 var TZ = 'America/New_York';
 var MODEL = process.env.AI_MODEL || 'claude-sonnet-5-5';
+var APPROVER_PHONE = process.env.APPROVER_PHONE || '+19126593049';   // Abraham
+var HOLD_HOURS = 6;
 
 /* ---------- small helpers ---------- */
 function ghl(path, opts, version) {
@@ -68,6 +75,47 @@ function addTags(contactId, tags) {
 }
 function addNote(contactId, body) {
   return ghl('/contacts/' + contactId + '/notes', { method: 'POST', body: { body: body } });
+}
+
+/* ---------- Abraham approvals ---------- */
+function approverContactId() {
+  return kv(['GET', 'truj:approver:cid']).then(function (cid) {
+    if (cid) return cid;
+    return ghl('/contacts/upsert', { method: 'POST', body: { locationId: LOCATION_ID, phone: APPROVER_PHONE, firstName: 'Abraham', lastName: '(team approvals)', tags: ['team approver'] } })
+      .then(function (j) { var id = j.contact && j.contact.id; if (id) kv(['SET', 'truj:approver:cid', id]); return id; });
+  });
+}
+function fmtPhone(p) { var d = String(p || '').replace(/\D/g, '').slice(-10); return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : p; }
+function askAbraham(ctx, input) {
+  var start = Date.parse(input.start_iso);
+  if (!start) return Promise.resolve({ ok: false, error: 'bad start_iso, use a start value from get_open_times' });
+  var dur = input.duration_min || ctx.lastDuration || 120;
+  return kv(['INCR', 'truj:approval:seq']).then(function (n) {
+    var code = String(((+n || 1) - 1) % 99 + 1);
+    var p = {
+      code: code, contactId: ctx.contactId, name: [ctx.firstName, ctx.lastName].join(' ').trim() || 'Customer', phone: ctx.phone,
+      start: start, end: start + dur * 60000, durationMin: dur, label: input.label || '', address: input.address || ctx.address || '',
+      job: input.job_summary || ctx.service, total: input.total || null, notes: input.notes || '', created: Date.now()
+    };
+    var hrs = Math.round(dur / 30) / 2;
+    var msg = 'Job check #' + code + '\n' + p.name + ' ' + fmtPhone(p.phone) + '\n' + p.job + '\n' + p.address +
+      '\n' + p.label + ' (about ' + hrs + ' hrs)' + (p.total ? '\nQuote $' + p.total : '') + (p.notes ? '\nNote: ' + p.notes : '') +
+      '\n\nReply YES to send them this time, or text a different time (like "' + code + ' thursday 3pm"). Reply NO to have me find another.';
+    var exp = Date.now() + HOLD_HOURS * 3600000;
+    return Promise.all([
+      kv(['SET', 'truj:approval:' + code, JSON.stringify(p), 'EX', String(HOLD_HOURS * 3600)]),
+      kv(['SET', 'truj:approval:last', code, 'EX', String(HOLD_HOURS * 3600)]),
+      kv(['SET', 'truj:ai:waiting:' + ctx.contactId, JSON.stringify({ code: code, label: p.label }), 'EX', String(HOLD_HOURS * 3600)]),
+      kv(['HSET', 'truj:holds', code, JSON.stringify({ start: p.start, end: p.end, addr: p.address, contactId: ctx.contactId, exp: exp })]),
+      approverContactId().then(function (aid) { return aid ? sendSms(aid, msg) : { __status: 'no approver' }; })
+    ]).then(function (r) {
+      ctx.askedAbraham = true;
+      return r[4] && r[4].__status ? { ok: false, error: 'could not text Abraham' } : { ok: true, note: 'Sent to Abraham. Do NOT give the customer this time yet.' };
+    });
+  });
+}
+function clearApproval(code, contactId) {
+  return Promise.all([kv(['DEL', 'truj:approval:' + code]), kv(['HDEL', 'truj:holds', code]), contactId ? kv(['DEL', 'truj:ai:waiting:' + contactId]) : null]);
 }
 
 /* ---------- Urable booking ---------- */
@@ -162,7 +210,7 @@ var SYSTEM = [
   "- We need room for a truck and trailer at the address. If it sounds like a tight downtown street or apartment, ask if there's space.",
   "- House cleaning is a separate crew: don't offer times for it, use hand_off.",
   "- Before booking you need: the service address, the vehicle, the add-ons, and a clear yes to one specific time.",
-  "- When they confirm a time, call book_job, then text a short confirmation with the day, time and total, like Abraham would.",
+  "- When they say yes to the approved time, call book_job with that exact start, then text a short confirmation with the day, time and total, like Abraham would.",
   "- If book_job fails, tell them you're locking it in and Abraham will confirm shortly, and call hand_off.",
   "",
   "HAND OFF to Abraham (call hand_off, then send a short natural text like \"Let me check with my brother real quick and I'll text you back\") when:",
@@ -194,6 +242,15 @@ var TOOLS = [
       services: { type: 'array', items: { type: 'string' }, description: 'e.g. ["Deep Clean", "Seat Shampoo"] or ["Maintenance"]' },
       total: { type: 'number' }, notes: { type: 'string' }
     } } },
+  { name: 'ask_abraham', description: 'Text Abraham a short job rundown so he can OK the time before the customer hears it. Required before offering ANY time.',
+    input_schema: { type: 'object', required: ['start_iso', 'label', 'job_summary'], properties: {
+      start_iso: { type: 'string', description: 'Start value from get_open_times' },
+      label: { type: 'string', description: 'Readable time from get_open_times, e.g. "Tuesday, Dec 29 at 4:30pm"' },
+      duration_min: { type: 'integer' },
+      job_summary: { type: 'string', description: 'e.g. "Deep clean detail, 2022 Tahoe + seat and carpet shampoo"' },
+      address: { type: 'string' }, total: { type: 'number', description: 'Quoted total if known' },
+      notes: { type: 'string', description: 'Anything Abraham should know (pet hair, tight parking, wants mornings)' }
+    } } },
   { name: 'hand_off', description: 'Flag this conversation for Abraham to take over.',
     input_schema: { type: 'object', required: ['reason'], properties: { reason: { type: 'string' } } } }
 ];
@@ -213,22 +270,28 @@ function runTool(ctx, name, input, host) {
       service: input.service || ctx.service || 'Car Detailing',
       addons: input.addons || ctx.addons || '',
       petHair: (input.pet_hair || /yes/i.test(ctx.petHair || '')) ? 'Yes' : 'No',
-      count: '3'
+      count: '3',
+      skipHold: ctx.contactId
     });
     if (input.date) q.set('date', input.date); else q.set('days', '10');
     return fetch('https://' + host + '/api/slots?' + q.toString()).then(function (r) { return r.json(); })
-      .then(function (j) { return { open_times: (j.slots || []).map(function (s) { return { start: s.start, label: s.label }; }), job_minutes: j.durationMin }; });
+      .then(function (j) { ctx.lastDuration = j.durationMin; return { open_times: (j.slots || []).map(function (s) { return { start: s.start, label: s.label }; }), job_minutes: j.durationMin }; });
   }
   if (name === 'book_job') {
+    if (!ctx.approved || Math.abs(Date.parse(input.start_iso) - ctx.approved.start) > 60000)
+      return Promise.resolve({ ok: false, error: 'This time was not approved by Abraham. Call ask_abraham first and tell the customer you are checking the schedule.' });
+    if (!input.duration_min) input.duration_min = ctx.approved.durationMin;
     return bookInUrable(ctx, input).then(function (r) {
       if (r.ok) {
         ctx.booked = true;
+        kv(['DEL', 'truj:ai:approved:' + ctx.contactId]);
         addTags(ctx.contactId, ['booked']);
         addNote(ctx.contactId, 'Booked by text: ' + input.start_iso + ' | ' + (input.services || []).join(', ') + (input.total ? ' | $' + input.total : '') + (input.notes ? ' | ' + input.notes : ''));
       }
       return r;
     });
   }
+  if (name === 'ask_abraham') return askAbraham(ctx, input);
   if (name === 'hand_off') {
     ctx.handedOff = true;
     return Promise.all([addTags(ctx.contactId, ['needs abraham']), addNote(ctx.contactId, 'Auto texter handed off: ' + input.reason)]).then(function () { return { ok: true }; });
@@ -236,14 +299,15 @@ function runTool(ctx, name, input, host) {
   return Promise.resolve({ error: 'unknown tool' });
 }
 
-function think(ctx, history, host) {
+function think(ctx, history, host, extra) {
   var convo = history.map(function (m) {
     return (m.direction === 'inbound' ? 'CUSTOMER: ' : 'US: ') + String(m.body).trim();
   }).join('\n');
   var first = 'Right now it is ' + nowLocal() + ' (Savannah time).\n\n' +
     'WHAT THE WEBSITE FORM SAID:\n' + ctx.formInfo + '\n\n' +
     'TEXT CONVERSATION SO FAR (oldest first):\n' + convo + '\n\n' +
-    'Write the next text to send to the customer.';
+    (ctx.statusNote ? 'SCHEDULING STATUS: ' + ctx.statusNote + '\n\n' : '') +
+    (extra || 'Write the next text to send to the customer.');
   var messages = [{ role: 'user', content: first }];
   function loop(n) {
     return claude(messages).then(function (resp) {
@@ -263,6 +327,104 @@ function think(ctx, history, host) {
   return loop(0);
 }
 
+/* ---------- lead turn ---------- */
+function loadLead(contactId) {
+  return Promise.all([getContact(contactId), getNotes(contactId), getMessages(contactId),
+    kv(['GET', 'truj:ai:waiting:' + contactId]), kv(['GET', 'truj:ai:approved:' + contactId])]).then(function (r) {
+    var c = r[0], notes = r[1];
+    if (!c) return null;
+    var noteTxt = notes.filter(function (n) { return /Service:/.test(n); }).slice(-1)[0] || '';
+    function field(label) { var m = noteTxt.match(new RegExp(label + ':\\s*([^\\n<]*)')); return m ? m[1].trim() : ''; }
+    var waiting = null, approved = null;
+    try { waiting = r[3] && JSON.parse(r[3]); } catch (e) {}
+    try { approved = r[4] && JSON.parse(r[4]); } catch (e) {}
+    var ctx = {
+      contactId: contactId, contact: c,
+      firstName: c.firstName || '', lastName: c.lastName || '', phone: c.phone || '',
+      address: [c.address1, c.city, c.state, c.postalCode].filter(Boolean).join(', ') || field('Address'),
+      service: field('Service') || 'Car Detailing', vehicle: field('Vehicle'),
+      addons: field('Add-ons'), petHair: field('Pet hair'),
+      formInfo: noteTxt.replace(/<[^>]+>/g, '\n').replace(/\n{2,}/g, '\n').trim() || '(no form details saved)',
+      approved: approved,
+      statusNote: approved ? 'ABRAHAM APPROVED ' + approved.label + ' (start_iso ' + new Date(approved.start).toISOString() + ', ' + approved.durationMin + ' min). Offer that time; book it if they say yes.'
+        : waiting ? 'WAITING ON ABRAHAM to OK ' + waiting.label + '. Do not give the customer a time yet.' : ''
+    };
+    return { ctx: ctx, history: r[2] };
+  });
+}
+function cleanText(t) { return String(t || '').replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/([!?.]), /g, '$1 ').trim(); }
+function leadTurn(ctx, history, host, extra) {
+  return think(ctx, history.slice(-30), host, extra).then(function (text) {
+    text = cleanText(text);
+    if (!text) return { sent: false, handedOff: !!ctx.handedOff };
+    return sendSms(ctx.contactId, text).then(function (s) {
+      return { sent: !s.__status, text: text, booked: !!ctx.booked, askedAbraham: !!ctx.askedAbraham, handedOff: !!ctx.handedOff };
+    });
+  });
+}
+
+/* ---------- Abraham's reply ---------- */
+var YES = /^(y|ya|yes|yeah|yea|yep|yup|ok|okay|k|good|go|sure|bet|confirm(ed)?|approved?|send( it)?|do it|works|perfect|👍|✅)\b/i;
+var NO = /^(n|no|nah|nope|can'?t|cannot|not that|decline|pass)\b/i;
+function parseTimeWithClaude(text, p) {
+  var prompt = 'Right now it is ' + nowLocal() + ' (Savannah, America/New_York). The proposed job time was ' + p.label +
+    ' (start ' + new Date(p.start).toISOString() + '). The boss replied: "' + text + '".\n' +
+    'If he gave a different day/time, answer ONLY with JSON {"start_iso":"<UTC ISO time>","label":"<like Thursday, Dec 31 at 3pm>"}. ' +
+    'If he did not give a time, answer {"start_iso":null}.';
+  return fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: MODEL, max_tokens: 150, messages: [{ role: 'user', content: prompt }] })
+  }).then(function (r) { return r.json(); }).then(function (j) {
+    var t = ((j.content || [])[0] || {}).text || '';
+    var m = t.match(/\{[\s\S]*\}/); if (!m) return null;
+    var o = JSON.parse(m[0]); return o.start_iso ? { start: Date.parse(o.start_iso), label: o.label } : null;
+  }).catch(function () { return null; });
+}
+function handleApprover(approverId, history, host) {
+  var last = history.slice().reverse().find(function (m) { return m.direction === 'inbound'; });
+  if (!last) return Promise.resolve({ skipped: 'no reply text' });
+  var text = String(last.body).trim();
+  var codeM = text.match(/^#?\s*(\d{1,2})\b[\s,.:-]*/);
+  var rest = codeM ? text.slice(codeM[0].length).trim() : text;
+  return (codeM ? Promise.resolve(codeM[1]) : kv(['GET', 'truj:approval:last'])).then(function (code) {
+    if (!code) return sendSms(approverId, 'I don\'t have any job waiting on you right now').then(function () { return { skipped: 'no pending' }; });
+    return kv(['GET', 'truj:approval:' + code]).then(function (raw) {
+      if (!raw) return sendSms(approverId, 'Job check #' + code + ' already expired or was handled').then(function () { return { skipped: 'expired' }; });
+      var p = JSON.parse(raw);
+      var decide = YES.test(rest || 'yes') ? Promise.resolve({ start: p.start, label: p.label })
+        : NO.test(rest) ? Promise.resolve('no')
+        : parseTimeWithClaude(rest, p);
+      return decide.then(function (d) {
+        if (!d) return sendSms(approverId, 'Sorry didn\'t catch that. Reply YES, NO, or a time like "' + code + ' friday 9am"').then(function () { return { skipped: 'unclear' }; });
+        return loadLead(p.contactId).then(function (L) {
+          if (!L) return { error: 'lead not found' };
+          if (d === 'no') {
+            return clearApproval(code, p.contactId).then(function () {
+              return sendSms(approverId, 'Got it, I\'ll find ' + p.name.split(' ')[0] + ' another time and run it by you');
+            }).then(function () {
+              L.ctx.statusNote = 'Abraham said ' + p.label + ' does NOT work. Find a different time with get_open_times (not that one) and ask_abraham again. Do not text the customer unless they are waiting on an answer; if so a short "still checking" is fine.';
+              return leadTurn(L.ctx, L.history, host, 'Decide what to do. If you call ask_abraham and the customer already knows you are checking, reply with an empty message.');
+            });
+          }
+          var appr = { start: d.start, end: d.start + p.durationMin * 60000, durationMin: p.durationMin, label: d.label || p.label };
+          return Promise.all([
+            kv(['SET', 'truj:ai:approved:' + p.contactId, JSON.stringify(appr), 'EX', String(48 * 3600)]),
+            kv(['HSET', 'truj:holds', code, JSON.stringify({ start: appr.start, end: appr.end, addr: p.address, contactId: p.contactId, exp: Date.now() + 24 * 3600000 })]),
+            kv(['DEL', 'truj:approval:' + code]), kv(['DEL', 'truj:ai:waiting:' + p.contactId])
+          ]).then(function () {
+            L.ctx.approved = appr;
+            L.ctx.statusNote = 'ABRAHAM APPROVED ' + appr.label + ' (start_iso ' + new Date(appr.start).toISOString() + ', ' + appr.durationMin + ' min). Offer exactly that time now.';
+            return leadTurn(L.ctx, L.history, host, 'Abraham just approved the time. Text the customer offering it.');
+          }).then(function (out) {
+            return sendSms(approverId, out.sent ? 'Sent to ' + p.name.split(' ')[0] + ': ' + appr.label : 'Couldn\'t text ' + p.name.split(' ')[0] + ', check GHL').then(function () { return out; });
+          });
+        });
+      });
+    });
+  });
+}
+
 /* ---------- handler ---------- */
 module.exports = function (req, res) {
   res.setHeader('Content-Type', 'application/json');
@@ -279,12 +441,11 @@ module.exports = function (req, res) {
     // one reply at a time per contact; give double-texters a few seconds to finish
     return kv(['SET', 'truj:ai:lock:' + contactId, '1', 'NX', 'EX', '60']).then(function (got) {
       if (got !== 'OK' && KV_URL) return done(200, { skipped: 'busy' });
-      return sleep(6000).then(function () {
-        return Promise.all([getContact(contactId), getNotes(contactId), getMessages(contactId)]);
-      }).then(function (r) {
-        var c = r[0], notes = r[1], history = r[2];
-        if (!c) return done(200, { skipped: 'contact not found' });
+      return sleep(6000).then(function () { return loadLead(contactId); }).then(function (L) {
+        if (!L) return done(200, { skipped: 'contact not found' });
+        var c = L.ctx.contact, history = L.history;
         var tags = (c.tags || []).map(function (t) { return String(t).toLowerCase(); });
+        if (tags.indexOf('team approver') >= 0) return handleApprover(contactId, history, host).then(function (o) { done(200, o); });
         if (tags.indexOf('website lead') < 0) return done(200, { skipped: 'not a website lead' });
         if (tags.indexOf('needs abraham') >= 0 || tags.indexOf('ai off') >= 0) return done(200, { skipped: 'abraham has it' });
         if (c.dnd) return done(200, { skipped: 'dnd' });
@@ -295,24 +456,7 @@ module.exports = function (req, res) {
           return m.direction === 'outbound' && new Date(m.dateAdded).getTime() > since && m.userId && !/workflow|api|bulk/i.test(String(m.source || ''));
         });
         if (humanTexted) return done(200, { skipped: 'human is texting' });
-
-        var noteTxt = notes.filter(function (n) { return /Service:/.test(n); }).slice(-1)[0] || '';
-        function field(label) { var m = noteTxt.match(new RegExp(label + ':\\s*([^\\n<]*)')); return m ? m[1].trim() : ''; }
-        var ctx = {
-          contactId: contactId,
-          firstName: c.firstName || '', lastName: c.lastName || '', phone: c.phone || '',
-          address: [c.address1, c.city, c.state, c.postalCode].filter(Boolean).join(', ') || field('Address'),
-          service: field('Service') || 'Car Detailing', vehicle: field('Vehicle'),
-          addons: field('Add-ons'), petHair: field('Pet hair'),
-          formInfo: noteTxt.replace(/<[^>]+>/g, '\n').replace(/\n{2,}/g, '\n').trim() || '(no form details saved)'
-        };
-        return think(ctx, history.slice(-30), host).then(function (text) {
-          text = String(text || '').replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/([!?.]), /g, '$1 ').trim();
-          if (!text) return done(200, { sent: false, handedOff: !!ctx.handedOff });
-          return sendSms(contactId, text).then(function (s) {
-            return done(200, { sent: !s.__status, text: text, booked: !!ctx.booked, handedOff: !!ctx.handedOff });
-          });
-        });
+        return leadTurn(L.ctx, history, host).then(function (o) { done(200, o); });
       }).then(function (x) { kv(['DEL', 'truj:ai:lock:' + contactId]); return x; });
     });
   }).catch(function (e) {
