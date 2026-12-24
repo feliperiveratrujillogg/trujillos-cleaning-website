@@ -1797,6 +1797,19 @@ const SITE_CONFIG = {
       }, 50);
     })();
 
+    /* Detailing ad link: trujilloscleaning.com/?service=detail opens the form with Car Detailing picked (no offer). */
+    (function () {
+      var sp = null, sv = null;
+      try { var q = new URLSearchParams(location.search); sp = (q.get("special") || "").toLowerCase(); sv = (q.get("service") || "").toLowerCase(); } catch (e) {}
+      if (sp || ["detail", "detailing", "car"].indexOf(sv) === -1) return;
+      setTimeout(function () {
+        srService.value = "Car Detailing";
+        srService.dispatchEvent(new Event("change"));
+        srOpen();
+        if (srVehicle) srVehicle.focus();
+      }, 50);
+    })();
+
     /* Old ad landing links (?special=189 / ?special=215): the winter special is over,
        so these just open the form with Car Detailing picked (no offer shown). */
     (function () {
