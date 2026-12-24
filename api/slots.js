@@ -84,17 +84,37 @@ function label(utcMs) {
 
 /* ---------- geo ---------- */
 var geoCache = {};
+/* Geocodes are saved in the site's Upstash Redis (hash truj:geo) so each address is only looked up once. */
+var KV_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '';
+var KV_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
+function kv(cmd) {
+  if (!KV_URL || !KV_TOKEN) return Promise.resolve(null);
+  return fetch(KV_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + KV_TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) })
+    .then(function (r) { return r.json(); }).then(function (j) { return j && j.result; }).catch(function () { return null; });
+}
+function loadGeoCache(addrs) {
+  if (!addrs.length) return Promise.resolve();
+  return kv(['HMGET', 'truj:geo'].concat(addrs)).then(function (vals) {
+    (vals || []).forEach(function (v, i) { if (v) { try { geoCache[addrs[i]] = JSON.parse(v); } catch (e) {} } });
+  });
+}
 function geocode(q) {
   q = String(q || '').trim();
   if (!q) return Promise.resolve(null);
   if (geoCache[q]) return Promise.resolve(geoCache[q]);
+  return geocodeRemote(q).then(function (g) {
+    if (g) kv(['HSET', 'truj:geo', q, JSON.stringify(g)]);
+    return g;
+  });
+}
+function geocodeRemote(q) {
   var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=' + encodeURIComponent(q);
   return fetch(url, { headers: { 'User-Agent': 'TrujillosCleaning-SlotFinder/1.0 (trujilloscleaning.com)' } })
     .then(function (r) { return r.json(); })
     .then(function (j) {
       var g = j && j[0] ? { lat: +j[0].lat, lon: +j[0].lon } : null;
       if (!g && /,/.test(q)) {                         // retry with just city/zip part
-        return geocode(q.split(',').slice(1).join(','));
+        return geocodeRemote(q.split(',').slice(1).join(','));
       }
       geoCache[q] = g; return g;
     }).catch(function () { return null; });
@@ -199,9 +219,12 @@ module.exports = function (req, res) {
     // geocode job addresses (deduped)
     var addrs = {}; busy.forEach(function (b) { if (b.addr) addrs[b.addr] = 1; });
     var list = Object.keys(addrs);
-    return list.reduce(function (p, a) {                // sequential: Nominatim asks for 1 req/sec
-      return p.then(function () { return geocode(a).then(function (g) { addrs[a] = g; return new Promise(function (ok) { setTimeout(ok, 1100); }); }); });
-    }, Promise.resolve()).then(function () {
+    return loadGeoCache(list).then(function () { return list.reduce(function (p, a) {   // sequential: Nominatim asks for 1 req/sec
+      return p.then(function () {
+        if (geoCache[a]) { addrs[a] = geoCache[a]; return; }
+        return geocode(a).then(function (g) { addrs[a] = g; return new Promise(function (ok) { setTimeout(ok, 1100); }); });
+      });
+    }, Promise.resolve()); }).then(function () {
       all.forEach(function (b) { b.geo = b.addr ? addrs[b.addr] : null; });
       return findSlots(here, all);
     });
