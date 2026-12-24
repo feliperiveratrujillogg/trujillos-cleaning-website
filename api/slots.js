@@ -11,7 +11,11 @@
 var TZ = 'America/New_York';
 
 /* ---------- business rules (edit here) ---------- */
-var EARLIEST_START = 8 * 60;              // 8:00am
+var EARLIEST_START = 6 * 60 + 30;         // 6:30am at the earliest
+var PREFERRED_START = 7 * 60;             // but aim for 7:00 or later
+var SKIP_DATES = ['12-25', '01-01'];      // Christmas, New Year's Day (every year)
+var LUNCH_FROM = 10 * 60 + 30, LUNCH_TO = 14 * 60 + 30;  // a break has to land in here
+var LUNCH_FREE = 15;                      // minutes to sit down and eat, on top of the drive
 var LATEST_END = {                        // minutes after midnight, by weekday (0 = Sunday)
   0: { soft: 15 * 60, hard: 15 * 60 },    // Sunday: done by 3pm
   1: { soft: 18 * 60, hard: 18 * 60 + 45 },
@@ -146,6 +150,24 @@ function addressOf(job) {
 }
 
 /* ---------- main ---------- */
+/* Lunch: if the day's work runs through midday, there must be one gap between
+   jobs (starting 10:30am-2:30pm) with at least 15 free minutes after the drive. */
+function lunchOk(items, d0) {
+  var seq = items.filter(function (b) { return !b.block; }).sort(function (a, b) { return a.start - b.start; });
+  if (!seq.length) return Promise.resolve(true);
+  var from = d0 + LUNCH_FROM * 60000, to = d0 + LUNCH_TO * 60000;
+  if (seq[0].start >= d0 + 11 * 60 * 60000) return Promise.resolve(true);         // can eat before the first job
+  if (seq[seq.length - 1].end <= d0 + 13 * 60 * 60000) return Promise.resolve(true); // day is done by 1pm
+  var checks = [];
+  for (var i = 0; i + 1 < seq.length; i++) {
+    (function (a, b) {
+      if (a.end < from || a.end > to) return;
+      checks.push(driveMin(a.geo, b.geo).then(function (m) { return (b.start - a.end) / 60000 - m >= LUNCH_FREE; }));
+    })(seq[i], seq[i + 1]);
+  }
+  return Promise.all(checks).then(function (r) { return r.some(Boolean); });
+}
+
 module.exports = function (req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Content-Type', 'application/json');
@@ -197,7 +219,7 @@ module.exports = function (req, res) {
       if (i >= nDays || out.length >= count) return Promise.resolve(out);
       var ymd = addDays(firstDay, i);
       var wd = weekday(ymd);
-      if (workDays(ymd).indexOf(wd) < 0) return nextDay(i + 1);
+      if (workDays(ymd).indexOf(wd) < 0 || SKIP_DATES.indexOf(ymd.slice(5)) >= 0) return nextDay(i + 1);
       var d0 = localDayStart(ymd);
       var dayOpen = d0 + EARLIEST_START * 60000;
       var soft = d0 + LATEST_END[wd].soft * 60000, hard = d0 + LATEST_END[wd].hard * 60000;
@@ -218,15 +240,21 @@ module.exports = function (req, res) {
             var start = Math.ceil((earliest - d0) / (15 * 60000)) * 15 * 60000 + d0;   // allow quarter hours right after a job
             var limit = next ? next.start - (next.block ? 0 : gapAfterDrive(m[1])) * 60000 : hard;
             limit = Math.min(limit, hard);
-            if (start + dur * 60000 <= limit) {
-              return { start: start, end: start + dur * 60000, late: start + dur * 60000 > soft };
+            var pref = d0 + PREFERRED_START * 60000;
+            var starts = start < pref ? [pref, start] : [start];   // try 7am first, 6:30 only if needed
+            function tryAt(j) {
+              if (j >= starts.length) return null;
+              var st = starts[j];
+              if (st + dur * 60000 > limit) return tryAt(j + 1);
+              var cand = { start: st, end: st + dur * 60000, geo: here, late: st + dur * 60000 > soft, early: st < pref };
+              return lunchOk(todays.concat([cand]), d0).then(function (ok) { return ok ? cand : tryAt(j + 1); });
             }
-            return null;
+            return tryAt(0);
           }));
         })(edges[k], todays[k] || null);
       }
       return Promise.all(tasks).then(function (found) {
-        found.filter(Boolean).sort(function (a, b) { return (a.late - b.late) || (a.start - b.start); }).slice(0, q.date ? count : 1).forEach(function (s) {
+        found.filter(Boolean).sort(function (a, b) { return (a.late - b.late) || (a.early - b.early) || (a.start - b.start); }).slice(0, q.date ? count : 1).forEach(function (s) {
           var l = label(s.start);
           out.push({ start: new Date(s.start).toISOString(), end: new Date(s.end).toISOString(), day: l.day, time: l.time, label: l.full, late: s.late });
         });
