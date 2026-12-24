@@ -2033,7 +2033,7 @@ const SITE_CONFIG = {
       var digits = (data.phone || "").replace(/\D/g, "");
       if (digits.length === 10) digits = "1" + digits;
       var list = function (v) { return Array.isArray(v) ? v.join(", ") : (v || ""); };
-      var addons = Array.isArray(data.additionalServices) ? data.additionalServices.slice() : [];
+      var addons = Array.isArray(data.additionalServices) ? data.additionalServices.filter(function (x) { return x && x !== "None"; }) : [];
       if (data.petHair === "Yes") addons.unshift("pet hair removal");
       var t = addons.map(function (x) { return String(x).toLowerCase(); });
       var addonsText = t.length > 1 ? t.slice(0, -1).join(", ") + " and " + t[t.length - 1] : (t[0] || "");
