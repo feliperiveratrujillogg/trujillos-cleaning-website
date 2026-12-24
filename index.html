@@ -2052,6 +2052,12 @@ const SITE_CONFIG = {
         additionalServices: list(data.additionalServices),
         addonsText: addonsText,
         hasAddons: addonsText ? "yes" : "no",
+        /* Second half of the first text, worded like Abraham texts leads */
+        followUp: data.service === "Car Detailing"
+          ? (addonsText
+              ? "I saw on the form you'd like " + addonsText + ". How soon are you looking to get this done?"
+              : "How soon are you looking to get this done? And would you like any seat, carpet or headliner shampooing?")
+          : "How soon are you looking to get this done?",
         windowCount: data.windowCount || "",
         screens: data.screens || "",
         pressureAreas: list(data.pressureAreas),
