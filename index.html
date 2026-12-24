@@ -2024,6 +2024,49 @@ const SITE_CONFIG = {
       return lines.join("\n");
     }
 
+    /* GoHighLevel: every website request is also sent to the Trujillos Cleaning
+       sub-account (Inbound Webhook workflow), which creates the contact and
+       starts the text follow-up. Never blocks the customer: max 4s wait. */
+    var GHL_HOOK = "https://services.leadconnectorhq.com/hooks/x1gFQ8R713qcjYGcMg7U/webhook-trigger/5ce91432-28db-43d8-b37b-7fe3fa872c79";
+    function srToGhl(data) {
+      var parts = (data.name || "").split(/\s+/).filter(Boolean);
+      var digits = (data.phone || "").replace(/\D/g, "");
+      if (digits.length === 10) digits = "1" + digits;
+      var list = function (v) { return Array.isArray(v) ? v.join(", ") : (v || ""); };
+      var addons = Array.isArray(data.additionalServices) ? data.additionalServices.slice() : [];
+      if (data.petHair === "Yes") addons.unshift("pet hair removal");
+      var t = addons.map(function (x) { return String(x).toLowerCase(); });
+      var addonsText = t.length > 1 ? t.slice(0, -1).join(", ") + " and " + t[t.length - 1] : (t[0] || "");
+      var body = {
+        source: "Website Form",
+        firstName: parts[0] || "",
+        lastName: parts.slice(1).join(" "),
+        name: data.name || "",
+        phone: digits ? "+" + digits : "",
+        service: data.service || "",
+        serviceText: (data.service || "").toLowerCase(),
+        address: data.address || "",
+        vehicle: data.vehicle || "",
+        petHair: data.petHair || "",
+        stains: data.stains || "",
+        additionalServices: list(data.additionalServices),
+        addonsText: addonsText,
+        hasAddons: addonsText ? "yes" : "no",
+        windowCount: data.windowCount || "",
+        screens: data.screens || "",
+        pressureAreas: list(data.pressureAreas),
+        pressureSqft: data.pressureSqft || "",
+        rooms: data.rooms || "",
+        sqft: data.sqft || "",
+        notes: data.notes || "",
+        smsServiceConsent: data.smsServiceConsent || "",
+        smsMarketingConsent: data.smsMarketingConsent || "",
+        page: data.page || ""
+      };
+      var send = fetch(GHL_HOOK, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true }).catch(function () {});
+      return Promise.race([send, new Promise(function (r) { setTimeout(r, 4000); })]);
+    }
+
     srForm.addEventListener("submit", function (e) {
       e.preventDefault();
       if (srSubmitting) return;
@@ -2059,6 +2102,8 @@ const SITE_CONFIG = {
           body: fd
         }).then(function (res) {
           if (!res.ok) throw new Error("HTTP " + res.status);
+          return srToGhl(data);
+        }).then(function () {
           /* Redirect to a dedicated thank-you page instead of the inline
              success state. This gives the request its own URL/page-load,
              which fires the Google Ads conversion there and also lets
@@ -2395,57 +2440,6 @@ const SITE_CONFIG = {
 
   /* ---------- Footer year ---------- */
   document.getElementById("year").textContent = String(new Date().getFullYear());
-})();
-</script>
-<!-- GoHighLevel forms: picking a service in the Request Service popup loads that
-     service's GHL form inside the popup (old form fields are hidden and disabled).
-     Each GHL form redirects to /thank-you.html on submit, which fires the Meta Lead. -->
-<script src="https://link.msgsndr.com/js/form_embed.js" async></script>
-<script>
-(function () {
-  var forms = {
-    "Car Detailing": "efrvLSQ784JdNwzzRJIo",
-    "Interior Home Cleaning": "zlrYQjpw6305HNUHKQHU",
-    "Pressure Washing": "n6mDuV1sELxfkPovPYOe",
-    "Window Cleaning": "jQgjUIIHw4T5rcUX7S8f"
-  };
-  var select = document.getElementById("srService");
-  var form = document.getElementById("srForm");
-  if (!select || !form) return;
-  var field = select.closest(".sr-field");
-  var container = document.createElement("div");
-  container.id = "ghl-service-form";
-  container.style.marginTop = "18px";
-  Array.from(form.children).forEach(function (el) {
-    if (el !== field) {
-      el.style.setProperty("display", "none", "important");
-      el.querySelectorAll("input,select,textarea,button").forEach(function (i) { i.disabled = true; });
-    }
-  });
-  form.appendChild(container);
-  form.addEventListener("submit", function (e) { e.preventDefault(); e.stopImmediatePropagation(); }, true);
-  function load() {
-    container.replaceChildren();
-    var id = forms[select.value];
-    if (!id) return;
-    var f = document.createElement("iframe");
-    f.src = "https://link.apisystem.tech/widget/form/" + id;
-    f.id = "inline-" + id;
-    f.title = select.value + " Request";
-    f.setAttribute("data-layout", "{'id':'INLINE'}");
-    f.setAttribute("data-trigger-type", "alwaysShow");
-    f.setAttribute("data-activation-type", "alwaysActivated");
-    f.setAttribute("data-deactivation-type", "neverDeactivate");
-    f.setAttribute("data-form-name", select.value + " Request");
-    f.setAttribute("data-layout-iframe-id", "inline-" + id);
-    f.setAttribute("data-form-id", id);
-    f.style.cssText = "width:100%;height:900px;min-height:65vh;border:0;border-radius:12px;background:#fff;";
-    container.appendChild(f);
-  }
-  select.addEventListener("change", function (e) { e.stopImmediatePropagation(); load(); }, true);
-  document.querySelectorAll(".js-request").forEach(function (b) {
-    b.addEventListener("click", function () { select.selectedIndex = 0; container.replaceChildren(); }, true);
-  });
 })();
 </script>
 </body>
