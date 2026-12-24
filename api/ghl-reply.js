@@ -1,0 +1,321 @@
+/* Auto texter for Trujillo's Cleaning website leads.
+   GHL workflow "Website Form Leads | Lead Replied" posts here (Webhook action) when a
+   website lead texts back. We read the conversation, let Claude write the next text the
+   way Abraham texts, offer real open times from /api/slots, and book into Urable when
+   the customer says yes. Anything it can't handle gets tagged "needs abraham".
+
+   POST /api/ghl-reply   body: GHL webhook payload (contact_id / contactId, message)
+   Env: GHL_TOKEN (Private Integration), ANTHROPIC_API_KEY, URABLE_BOOKING_KEY,
+        KV_REST_API_URL / KV_REST_API_TOKEN (already set), optional AI_MODEL, AI_PAUSED=1 */
+'use strict';
+
+var GHL = 'https://services.leadconnectorhq.com';
+var LOCATION_ID = 'x1gFQ8R713qcjYGcMg7U';
+var TZ = 'America/New_York';
+var MODEL = process.env.AI_MODEL || 'claude-sonnet-5-5';
+
+/* ---------- small helpers ---------- */
+function ghl(path, opts, version) {
+  opts = opts || {};
+  return fetch(GHL + path, {
+    method: opts.method || 'GET',
+    headers: {
+      Authorization: 'Bearer ' + process.env.GHL_TOKEN,
+      Version: version || '2021-07-28',
+      Accept: 'application/json',
+      'Content-Type': 'application/json'
+    },
+    body: opts.body ? JSON.stringify(opts.body) : undefined
+  }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) j.__status = r.status; return j; }); });
+}
+var KV_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '';
+var KV_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
+function kv(cmd) {
+  if (!KV_URL || !KV_TOKEN) return Promise.resolve(null);
+  return fetch(KV_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + KV_TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) })
+    .then(function (r) { return r.json(); }).then(function (j) { return j && j.result; }).catch(function () { return null; });
+}
+function readBody(req) {
+  if (req.body && typeof req.body === 'object') return Promise.resolve(req.body);
+  return new Promise(function (ok) {
+    var d = ''; req.on('data', function (c) { d += c; }); req.on('end', function () { try { ok(JSON.parse(d || '{}')); } catch (e) { ok({}); } });
+  });
+}
+function sleep(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
+function nowLocal() {
+  return new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date());
+}
+
+/* ---------- GHL data ---------- */
+function getContact(id) { return ghl('/contacts/' + id).then(function (j) { return j.contact || null; }); }
+function getNotes(id) { return ghl('/contacts/' + id + '/notes').then(function (j) { return (j.notes || []).map(function (n) { return n.body || ''; }); }).catch(function () { return []; }); }
+function getMessages(contactId) {
+  return ghl('/conversations/search?locationId=' + LOCATION_ID + '&contactId=' + contactId, {}, '2021-04-15').then(function (j) {
+    var c = (j.conversations || [])[0];
+    if (!c) return [];
+    return ghl('/conversations/' + c.id + '/messages?limit=40', {}, '2021-04-15').then(function (m) {
+      var list = (m.messages && (m.messages.messages || m.messages)) || [];
+      return list.filter(function (x) { return x && x.body && /SMS/i.test(String(x.messageType || x.type || 'SMS')); })
+        .sort(function (a, b) { return new Date(a.dateAdded) - new Date(b.dateAdded); });
+    });
+  });
+}
+function sendSms(contactId, text) {
+  return ghl('/conversations/messages', { method: 'POST', body: { type: 'SMS', contactId: contactId, message: text } }, '2021-04-15');
+}
+function addTags(contactId, tags) {
+  return ghl('/contacts/' + contactId + '/tags', { method: 'POST', body: { tags: tags } });
+}
+function addNote(contactId, body) {
+  return ghl('/contacts/' + contactId + '/notes', { method: 'POST', body: { body: body } });
+}
+
+/* ---------- Urable booking ---------- */
+function urable(path, opts) {
+  opts = opts || {};
+  return fetch('https://app.urable.com/api/v1' + path, {
+    method: opts.method || 'GET',
+    headers: { Authorization: 'Bearer ' + process.env.URABLE_BOOKING_KEY, 'Content-Type': 'application/json' },
+    body: opts.body ? JSON.stringify(opts.body) : undefined
+  }).then(function (r) { return r.json(); });
+}
+function listProducts() {
+  return urable('/products?limit=100&type=service').then(function (j) { return (j && j.data) || []; });
+}
+function pickProducts(products, services) {
+  var want = services.map(function (s) { return String(s).toLowerCase(); });
+  var picked = [];
+  function find(re) { return products.find(function (p) { return re.test(String(p.name || '').toLowerCase()); }); }
+  var main = want.some(function (w) { return /maint/.test(w); }) ? find(/maint/) : find(/deep/);
+  if (!main) main = find(/detail/);
+  if (main) picked.push(main);
+  [['seat', /seat/], ['carpet', /carpet/], ['headliner', /headliner/], ['headlight', /headlight/], ['pet', /pet/]].forEach(function (pair) {
+    if (want.some(function (w) { return w.indexOf(pair[0]) >= 0; })) { var p = find(pair[1]); if (p && picked.indexOf(p) < 0) picked.push(p); }
+  });
+  return picked;
+}
+function parseAddress(s) {
+  var parts = String(s || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+  var zip = (String(s).match(/\b\d{5}\b/) || [])[0] || '';
+  return { line1: parts[0] || '', city: parts[1] || 'Savannah', state: 'GA', postalCode: zip, country: 'US' };
+}
+function bookInUrable(ctx, args) {
+  if (!process.env.URABLE_BOOKING_KEY) return Promise.resolve({ ok: false, error: 'booking key not set' });
+  var start = Date.parse(args.start_iso);
+  if (!start) return Promise.resolve({ ok: false, error: 'bad start time' });
+  var end = start + (args.duration_min || 120) * 60000;
+  var addr = args.address || ctx.address;
+  var location = { label: 'Service address', value: { address: parseAddress(addr) } };
+  return listProducts().then(function (products) {
+    var lines = pickProducts(products, args.services || []);
+    if (!lines.length) return { ok: false, error: 'could not match services in Urable' };
+    return urable('/customers', { method: 'POST', body: {
+      firstName: ctx.firstName || 'Customer', lastName: ctx.lastName || '',
+      phoneNumbers: ctx.phone ? [{ label: 'Mobile', value: ctx.phone }] : [],
+      locations: [location], tags: ['Website', 'Booked by text']
+    } }).then(function (c) {
+      var customerId = c && c.data && (c.data.id || c.data);
+      if (!customerId) return { ok: false, error: 'customer not created' };
+      return urable('/items', { method: 'POST', body: { customerId: customerId, name: args.vehicle || ctx.vehicle || 'Vehicle', type: 'automotive' } }).then(function (it) {
+        var itemId = it && it.data && (it.data.id || it.data);
+        if (!itemId) return { ok: false, error: 'vehicle not created' };
+        return urable('/jobs', { method: 'POST', body: {
+          customerId: customerId, industry: 'vehicleCare', itemIds: [itemId], type: 'field', status: 'scheduled',
+          location: location, start: start, end: end,
+          lineItems: lines.map(function (p) { return { productServiceId: p.id, quantity: 1 }; }),
+          autoTax: true
+        } }).then(function (job) {
+          if (!job || job.success === false) return { ok: false, error: (job && job.error) || 'job not created' };
+          return { ok: true, jobId: job.data && (job.data.id || job.data), services: lines.map(function (p) { return p.name; }) };
+        });
+      });
+    });
+  }).catch(function (e) { return { ok: false, error: String(e && e.message || e) }; });
+}
+
+/* ---------- the brain ---------- */
+var SYSTEM = [
+  "You text customers for Trujillo's Cleaning, a mobile detailing, pressure washing and window cleaning company in Savannah, GA, from the business number (912) 483-0634.",
+  "The customer filled out the website form and already got this first text: \"Hi <name>, this is Abraham with Trujillo's Cleaning. I received your form for ...\". Keep texting the same way Abraham does.",
+  "",
+  "HOW ABRAHAM TEXTS (copy this style exactly):",
+  "- Short, friendly, normal capitalization. Sometimes an exclamation point. Never an em dash. No emojis unless the customer uses them.",
+  "- Put separate thoughts on separate lines with a blank line between, like a real text.",
+  "- Examples of his real texts:",
+  "  \"The detail for your vehicle starts at $180\\n\\ncarpet shampoo $55\\nheadlight restoration $75\\nseat shampoo is $60\\nheadliner shampoo is $45\\n\\nLet me know if you have any questions and can you send me the address?\"",
+  "  \"Great, and just to confirm, would you like any seat, carpet or headliner shampooing?\"",
+  "  \"Your total will be $339! And yes cash is okay with us\"",
+  "  \"No problem! I'll let you know our ETA and when we're on the way!\"",
+  "- Never sound like a bot. No \"Thanks for reaching out\", no \"How can I assist you\", no sign-offs.",
+  "",
+  "PRICES (car detailing, interior + exterior, we come to them):",
+  "- Detail starts at $160 for cars and small SUVs, $180 for bigger SUVs, trucks and minivans. If you don't know the vehicle, ask what they drive.",
+  "- Seat shampoo $60, carpet shampoo $55, headliner shampoo $45, headlight restoration $75.",
+  "- Pet hair removal is an extra charge depending on how bad it is. We give the price when we see it. Never quote a pet hair number.",
+  "- Add the totals correctly when they pick add-ons. Cash, card and Zelle are fine.",
+  "- There is no Christmas special anymore. If they ask about a deal, say the Christmas special ended but you can still get them in soon.",
+  "- Pressure washing, house washing, windows and house cleaning: don't make up prices. Ask for a couple of photos or rough size, then use hand_off so Abraham sends the quote.",
+  "",
+  "SCHEDULING:",
+  "- Only offer times that get_open_times returns. Never make up a time. Offer 2 or 3 options at most.",
+  "- If they ask for a day (\"saturday\", \"next monday\", \"the 8th\"), call get_open_times with that date. If nothing that day, offer the closest ones.",
+  "- We need room for a truck and trailer at the address. If it sounds like a tight downtown street or apartment, ask if there's space.",
+  "- House cleaning is a separate crew: don't offer times for it, use hand_off.",
+  "- Before booking you need: the service address, the vehicle, the add-ons, and a clear yes to one specific time.",
+  "- When they confirm a time, call book_job, then text a short confirmation with the day, time and total, like Abraham would.",
+  "- If book_job fails, tell them you're locking it in and Abraham will confirm shortly, and call hand_off.",
+  "",
+  "HAND OFF to Abraham (call hand_off, then send a short natural text like \"Let me check with my brother real quick and I'll text you back\") when:",
+  "- they're upset, complaining, asking for a refund or about damage",
+  "- they want a commercial job, a big fleet, or anything unusual",
+  "- they want a price you don't have",
+  "- you're unsure what they mean after one clarifying question",
+  "",
+  "HONESTY: Never claim to be human if they sincerely ask whether they're texting a bot or AI. Say you're Trujillo's scheduling assistant and Abraham can jump in anytime, then hand_off if they want a person.",
+  "If they say stop, unsubscribe, wrong number or not interested, reply with nothing (return an empty message) and call hand_off with the reason.",
+  "",
+  "OUTPUT: After using tools, your final answer is ONLY the text message to send, nothing else. Keep it under 320 characters unless you're listing prices."
+].join('\n');
+
+var TOOLS = [
+  { name: 'get_open_times', description: 'Real open start times from our schedule (drive time and lunch included). Use before offering any time.',
+    input_schema: { type: 'object', properties: {
+      date: { type: 'string', description: 'YYYY-MM-DD if the customer asked for a specific day. Omit for the next openings.' },
+      address: { type: 'string', description: 'Service address if different from the one on file.' },
+      service: { type: 'string', description: 'Car Detailing, Pressure Washing or Window Cleaning' },
+      addons: { type: 'string', description: 'Comma list of add-ons, e.g. Seat Shampooing, Carpet Shampooing' },
+      pet_hair: { type: 'boolean' }
+    } } },
+  { name: 'book_job', description: 'Book the job into our schedule once the customer clearly said yes to one exact time from get_open_times.',
+    input_schema: { type: 'object', required: ['start_iso', 'services'], properties: {
+      start_iso: { type: 'string', description: 'The exact start value returned by get_open_times' },
+      duration_min: { type: 'integer' },
+      address: { type: 'string' }, vehicle: { type: 'string' },
+      services: { type: 'array', items: { type: 'string' }, description: 'e.g. ["Deep Clean", "Seat Shampoo"] or ["Maintenance"]' },
+      total: { type: 'number' }, notes: { type: 'string' }
+    } } },
+  { name: 'hand_off', description: 'Flag this conversation for Abraham to take over.',
+    input_schema: { type: 'object', required: ['reason'], properties: { reason: { type: 'string' } } } }
+];
+
+function claude(messages) {
+  return fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: MODEL, max_tokens: 700, system: SYSTEM, tools: TOOLS, messages: messages })
+  }).then(function (r) { return r.json(); });
+}
+
+function runTool(ctx, name, input, host) {
+  if (name === 'get_open_times') {
+    var q = new URLSearchParams({
+      address: input.address || ctx.address || '',
+      service: input.service || ctx.service || 'Car Detailing',
+      addons: input.addons || ctx.addons || '',
+      petHair: (input.pet_hair || /yes/i.test(ctx.petHair || '')) ? 'Yes' : 'No',
+      count: '3'
+    });
+    if (input.date) q.set('date', input.date); else q.set('days', '10');
+    return fetch('https://' + host + '/api/slots?' + q.toString()).then(function (r) { return r.json(); })
+      .then(function (j) { return { open_times: (j.slots || []).map(function (s) { return { start: s.start, label: s.label }; }), job_minutes: j.durationMin }; });
+  }
+  if (name === 'book_job') {
+    return bookInUrable(ctx, input).then(function (r) {
+      if (r.ok) {
+        ctx.booked = true;
+        addTags(ctx.contactId, ['booked']);
+        addNote(ctx.contactId, 'Booked by text: ' + input.start_iso + ' | ' + (input.services || []).join(', ') + (input.total ? ' | $' + input.total : '') + (input.notes ? ' | ' + input.notes : ''));
+      }
+      return r;
+    });
+  }
+  if (name === 'hand_off') {
+    ctx.handedOff = true;
+    return Promise.all([addTags(ctx.contactId, ['needs abraham']), addNote(ctx.contactId, 'Auto texter handed off: ' + input.reason)]).then(function () { return { ok: true }; });
+  }
+  return Promise.resolve({ error: 'unknown tool' });
+}
+
+function think(ctx, history, host) {
+  var convo = history.map(function (m) {
+    return (m.direction === 'inbound' ? 'CUSTOMER: ' : 'US: ') + String(m.body).trim();
+  }).join('\n');
+  var first = 'Right now it is ' + nowLocal() + ' (Savannah time).\n\n' +
+    'WHAT THE WEBSITE FORM SAID:\n' + ctx.formInfo + '\n\n' +
+    'TEXT CONVERSATION SO FAR (oldest first):\n' + convo + '\n\n' +
+    'Write the next text to send to the customer.';
+  var messages = [{ role: 'user', content: first }];
+  function loop(n) {
+    return claude(messages).then(function (resp) {
+      if (!resp || !resp.content) throw new Error('ai error: ' + JSON.stringify(resp).slice(0, 300));
+      messages.push({ role: 'assistant', content: resp.content });
+      var uses = resp.content.filter(function (c) { return c.type === 'tool_use'; });
+      if (!uses.length || n > 5) {
+        return resp.content.filter(function (c) { return c.type === 'text'; }).map(function (c) { return c.text; }).join('\n').trim();
+      }
+      return Promise.all(uses.map(function (u) {
+        return runTool(ctx, u.name, u.input || {}, host).then(function (out) {
+          return { type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out) };
+        });
+      })).then(function (results) { messages.push({ role: 'user', content: results }); return loop(n + 1); });
+    });
+  }
+  return loop(0);
+}
+
+/* ---------- handler ---------- */
+module.exports = function (req, res) {
+  res.setHeader('Content-Type', 'application/json');
+  function done(code, obj) { res.statusCode = code; res.end(JSON.stringify(obj)); }
+  if (req.method !== 'POST') return done(405, { error: 'POST only' });
+  if (!process.env.GHL_TOKEN || !process.env.ANTHROPIC_API_KEY) return done(200, { skipped: 'not_configured' });
+  if (process.env.AI_PAUSED === '1') return done(200, { skipped: 'paused' });
+
+  var host = req.headers.host || 'trujilloscleaning.com';
+  readBody(req).then(function (b) {
+    var contactId = b.contact_id || b.contactId || (b.contact && b.contact.id) || (b.customData && b.customData.contactId);
+    if (!contactId) return done(200, { skipped: 'no contact id' });
+
+    // one reply at a time per contact; give double-texters a few seconds to finish
+    return kv(['SET', 'truj:ai:lock:' + contactId, '1', 'NX', 'EX', '60']).then(function (got) {
+      if (got !== 'OK' && KV_URL) return done(200, { skipped: 'busy' });
+      return sleep(6000).then(function () {
+        return Promise.all([getContact(contactId), getNotes(contactId), getMessages(contactId)]);
+      }).then(function (r) {
+        var c = r[0], notes = r[1], history = r[2];
+        if (!c) return done(200, { skipped: 'contact not found' });
+        var tags = (c.tags || []).map(function (t) { return String(t).toLowerCase(); });
+        if (tags.indexOf('website lead') < 0) return done(200, { skipped: 'not a website lead' });
+        if (tags.indexOf('needs abraham') >= 0 || tags.indexOf('ai off') >= 0) return done(200, { skipped: 'abraham has it' });
+        if (c.dnd) return done(200, { skipped: 'dnd' });
+        if (!history.length || history[history.length - 1].direction !== 'inbound') return done(200, { skipped: 'nothing new to answer' });
+        // if a person on the team texted them in the last 12 hours, stay out of it
+        var since = Date.now() - 12 * 3600000;
+        var humanTexted = history.some(function (m) {
+          return m.direction === 'outbound' && new Date(m.dateAdded).getTime() > since && m.userId && !/workflow|api|bulk/i.test(String(m.source || ''));
+        });
+        if (humanTexted) return done(200, { skipped: 'human is texting' });
+
+        var noteTxt = notes.filter(function (n) { return /Service:/.test(n); }).slice(-1)[0] || '';
+        function field(label) { var m = noteTxt.match(new RegExp(label + ':\\s*([^\\n<]*)')); return m ? m[1].trim() : ''; }
+        var ctx = {
+          contactId: contactId,
+          firstName: c.firstName || '', lastName: c.lastName || '', phone: c.phone || '',
+          address: [c.address1, c.city, c.state, c.postalCode].filter(Boolean).join(', ') || field('Address'),
+          service: field('Service') || 'Car Detailing', vehicle: field('Vehicle'),
+          addons: field('Add-ons'), petHair: field('Pet hair'),
+          formInfo: noteTxt.replace(/<[^>]+>/g, '\n').replace(/\n{2,}/g, '\n').trim() || '(no form details saved)'
+        };
+        return think(ctx, history.slice(-30), host).then(function (text) {
+          text = String(text || '').replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/([!?.]), /g, '$1 ').trim();
+          if (!text) return done(200, { sent: false, handedOff: !!ctx.handedOff });
+          return sendSms(contactId, text).then(function (s) {
+            return done(200, { sent: !s.__status, text: text, booked: !!ctx.booked, handedOff: !!ctx.handedOff });
+          });
+        });
+      }).then(function (x) { kv(['DEL', 'truj:ai:lock:' + contactId]); return x; });
+    });
+  }).catch(function (e) {
+    done(200, { error: String(e && e.message || e) });
+  });
+};
