@@ -56,7 +56,11 @@ function nowLocal() {
 
 /* ---------- GHL data ---------- */
 function getContact(id) { return ghl('/contacts/' + id).then(function (j) { return j.contact || null; }); }
-function getNotes(id) { return ghl('/contacts/' + id + '/notes').then(function (j) { return (j.notes || []).map(function (n) { return n.body || ''; }); }).catch(function () { return []; }); }
+function getNotes(id) {   // newest first
+  return ghl('/contacts/' + id + '/notes').then(function (j) {
+    return (j.notes || []).slice().sort(function (a, b) { return new Date(b.dateAdded || 0) - new Date(a.dateAdded || 0); }).map(function (n) { return n.body || ''; });
+  }).catch(function () { return []; });
+}
 function getMessages(contactId) {
   return ghl('/conversations/search?locationId=' + LOCATION_ID + '&contactId=' + contactId, {}, '2021-04-15').then(function (j) {
     var c = (j.conversations || [])[0];
@@ -189,7 +193,9 @@ var SYSTEM = [
   "",
   "HOW ABRAHAM TEXTS (copy this style exactly):",
   "- Short, friendly, normal capitalization. Sometimes an exclamation point. Never an em dash. No emojis unless the customer uses them.",
-  "- Put separate thoughts on separate lines with a blank line between, like a real text.",
+  "- Put separate thoughts on separate lines with a blank line between. Each block goes out as its own text bubble, so keep each one short (1 or 2 sentences).",
+  "- Don't end a text with a period. Question marks and exclamation points are fine.",
+  "- The vehicle, add-ons and address from the website form are below. Use them, don't ask for them again. Only confirm if something is missing.",
   "- Examples of his real texts:",
   "  \"The detail for your vehicle starts at $180\\n\\ncarpet shampoo $55\\nheadlight restoration $75\\nseat shampoo is $60\\nheadliner shampoo is $45\\n\\nLet me know if you have any questions and can you send me the address?\"",
   "  \"Great, and just to confirm, would you like any seat, carpet or headliner shampooing?\"",
@@ -334,7 +340,7 @@ function loadLead(contactId) {
     kv(['GET', 'truj:ai:waiting:' + contactId]), kv(['GET', 'truj:ai:approved:' + contactId])]).then(function (r) {
     var c = r[0], notes = r[1];
     if (!c) return null;
-    var noteTxt = notes.filter(function (n) { return /Service:/.test(n); }).slice(-1)[0] || '';
+    var noteTxt = notes.filter(function (n) { return /Service:/.test(n); })[0] || '';   // the latest form
     function field(label) { var m = noteTxt.match(new RegExp(label + ':\\s*([^\\n<]*)')); return m ? m[1].trim() : ''; }
     var waiting = null, approved = null;
     try { waiting = r[3] && JSON.parse(r[3]); } catch (e) {}
@@ -342,7 +348,7 @@ function loadLead(contactId) {
     var ctx = {
       contactId: contactId, contact: c,
       firstName: c.firstName || '', lastName: c.lastName || '', phone: c.phone || '',
-      address: [c.address1, c.city, c.state, c.postalCode].filter(Boolean).join(', ') || field('Address'),
+      address: field('Address') || [c.address1, c.city, c.state, c.postalCode].filter(Boolean).join(', '),
       service: field('Service') || 'Car Detailing', vehicle: field('Vehicle'),
       addons: field('Add-ons'), petHair: field('Pet hair'),
       formInfo: noteTxt.replace(/<[^>]+>/g, '\n').replace(/\n{2,}/g, '\n').trim() || '(no form details saved)',
@@ -350,16 +356,30 @@ function loadLead(contactId) {
       statusNote: approved ? 'ABRAHAM APPROVED ' + approved.label + ' (start_iso ' + new Date(approved.start).toISOString() + ', ' + approved.durationMin + ' min). Offer that time; book it if they say yes.'
         : waiting ? 'WAITING ON ABRAHAM to OK ' + waiting.label + '. Do not give the customer a time yet.' : ''
     };
-    return { ctx: ctx, history: r[2] };
+    var hist = r[2], start = 0;
+    hist.forEach(function (m, i) { if (m.direction !== 'inbound' && /received your form/i.test(String(m.body))) start = i; });
+    return { ctx: ctx, history: hist.slice(start) };
   });
 }
 function cleanText(t) { return String(t || '').replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/([!?.]), /g, '$1 ').trim(); }
+// one thought per text bubble, like a real person texting; no period at the end of a text
+function splitTexts(text) {
+  var parts = String(text).split(/\n\s*\n/).map(function (p) {
+    return p.trim().split('\n').map(function (l) { return l.replace(/\.+\s*$/, ''); }).join('\n').trim();
+  }).filter(Boolean);
+  if (parts.length > 4) parts = parts.slice(0, 3).concat([parts.slice(3).join('\n\n')]);
+  return parts;
+}
 function leadTurn(ctx, history, host, extra) {
   return think(ctx, history.slice(-30), host, extra).then(function (text) {
     text = cleanText(text);
     if (!text) return { sent: false, handedOff: !!ctx.handedOff };
-    return sendSms(ctx.contactId, text).then(function (s) {
-      return { sent: !s.__status, text: text, booked: !!ctx.booked, askedAbraham: !!ctx.askedAbraham, handedOff: !!ctx.handedOff };
+    var parts = splitTexts(text), ok = true;
+    return parts.reduce(function (p, part, i) {
+      return p.then(function () { return i ? sleep(1500) : null; }).then(function () { return sendSms(ctx.contactId, part); })
+        .then(function (s) { if (s.__status) ok = false; });
+    }, Promise.resolve()).then(function () {
+      return { sent: ok, texts: parts, booked: !!ctx.booked, askedAbraham: !!ctx.askedAbraham, handedOff: !!ctx.handedOff };
     });
   });
 }
