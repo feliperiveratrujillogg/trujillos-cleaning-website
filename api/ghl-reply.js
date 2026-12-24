@@ -248,6 +248,7 @@ var SYSTEM = [
   "- Detail starts at $160 for cars and small SUVs, $180 for bigger SUVs, trucks and minivans. If you don't know the vehicle, ask what they drive.",
   "- Seat shampoo $60, carpet shampoo $55, headliner shampoo $45, headlight restoration $75.",
   "- Pet hair removal and every other add-on: use the CURRENT PRICE LIST FROM URABLE below (it is the source of truth). Pet hair removal is the Urable price as a starting price, it can go up if there's a lot of hair.",
+  "- A $0 price in the Urable list means it's a custom quote: never quote $0 or free, use ask_abraham_question instead.",
   "- Add the totals correctly when they pick add-ons. Cash, card and Zelle are fine.",
   "- There is no Christmas special anymore. If they ask about a deal, say the Christmas special ended but you can still get them in soon.",
   "- Pressure washing, house washing, windows and house cleaning: don't make up prices. Ask for a couple of photos or rough size, then use hand_off so Abraham sends the quote.",
