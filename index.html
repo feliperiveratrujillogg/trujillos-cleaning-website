@@ -1797,6 +1797,18 @@ const SITE_CONFIG = {
       }, 50);
     })();
 
+    /* Window cleaning ad link: trujilloscleaning.com/?service=windows opens the form with Window Cleaning picked. */
+    (function () {
+      var sp = null, sv = null;
+      try { var q = new URLSearchParams(location.search); sp = (q.get("special") || "").toLowerCase(); sv = (q.get("service") || "").toLowerCase(); } catch (e) {}
+      if (sp || ["windows", "window"].indexOf(sv) === -1) return;
+      setTimeout(function () {
+        srService.value = "Window Cleaning";
+        srService.dispatchEvent(new Event("change"));
+        srOpen();
+      }, 50);
+    })();
+
     /* Detailing ad link: trujilloscleaning.com/?service=detail opens the form with Car Detailing picked (no offer). */
     (function () {
       var sp = null, sv = null;
