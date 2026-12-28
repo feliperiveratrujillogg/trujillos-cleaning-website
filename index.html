@@ -2086,6 +2086,20 @@ const SITE_CONFIG = {
       return Promise.race([send, new Promise(function (r) { setTimeout(r, 4000); })]);
     }
 
+    /* Copy each request into the private lead tracker (/tracker). Never blocks the form. */
+    function srToTracker(data) {
+      try {
+        var skip = { name: 1, phone: 1, service: 1, address: 1, submittedAt: 1, page: 1, smsServiceConsent: 1, smsMarketingConsent: 1 };
+        var label = { vehicle: "Vehicle", petHair: "Pet hair", stains: "Stains", additionalServices: "Add-ons", windowCount: "Windows", screens: "Screens", screenCount: "Screen count", pressureAreas: "Areas", pressureSqft: "Sq ft", rooms: "Rooms", sqft: "Sq ft", notes: "Notes" };
+        var scope = Object.keys(data).filter(function (k) { return !skip[k] && data[k] && String(data[k]).length; }).map(function (k) {
+          return (label[k] || k) + ": " + (Array.isArray(data[k]) ? data[k].join(", ") : data[k]);
+        });
+        scope.push("Texts OK: " + data.smsServiceConsent);
+        fetch("/api/tracker?r=intake", { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
+          body: JSON.stringify({ name: data.name, phone: data.phone, service: data.service, address: data.address, page: data.page, scope: scope.join("\n") }) }).catch(function () {});
+      } catch (e) {}
+    }
+
     srForm.addEventListener("submit", function (e) {
       e.preventDefault();
       if (srSubmitting) return;
@@ -2121,6 +2135,7 @@ const SITE_CONFIG = {
           body: fd
         }).then(function (res) {
           if (!res.ok) throw new Error("HTTP " + res.status);
+          srToTracker(data);
           return srToGhl(data);
         }).then(function () {
           /* Redirect to a dedicated thank-you page instead of the inline

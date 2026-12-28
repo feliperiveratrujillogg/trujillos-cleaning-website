@@ -1,0 +1,169 @@
+/* Trujillo's tracker API (one function, routed by ?r=).
+     auth       POST {password} -> {token}           30-day token
+     state      GET  -> {leads, marketing}           signed in
+     lead       POST {op: upsert|patch|addNote|delete, id, data}
+     marketing  POST {data}
+     revenue    GET  -> daily Urable totals          signed in, cached 10 min
+     intake     POST website form copy               public, only creates a New lead
+   Env: CREW_TRACKER_PASSWORD (its own password, separate from /numbers), URABLE_API_KEY,
+        KV_REST_API_URL / KV_REST_API_TOKEN, optional AUTH_SECRET. Never commit the password. */
+'use strict';
+var crypto = require('crypto');
+var KV_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '';
+var KV_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
+var PASSWORD = process.env.CREW_TRACKER_PASSWORD || '';
+var URABLE = process.env.URABLE_BASE || 'https://app.urable.com/api/v1';
+// Tied to the password, so changing the password signs everyone out, and /numbers tokens don't work here.
+var SECRET = KV_TOKEN && PASSWORD ? crypto.createHash('sha256').update(['truj-tracker', process.env.AUTH_SECRET || '', KV_TOKEN, PASSWORD].join('|')).digest() : null;
+var TZ = 'America/New_York';
+var LEADS = 'truj:trk:leads', MKT = 'truj:trk:marketing', REV = 'truj:trk:revenue';
+var REV_FRESH = 10 * 60000;
+var STATUSES = { New: 1, Contacted: 1, Quoted: 1, Won: 1, Lost: 1 };
+var FIELDS = ['name', 'status', 'phone', 'service', 'budgetLabel', 'budgetValue', 'city', 'timeline', 'source', 'email', 'address', 'scope', 'nextStep', 'dateIn', 'createdAt', 'statusAt'];
+var NUMERIC = { budgetValue: 1, createdAt: 1, statusAt: 1 };
+
+function kv(cmd) {
+  return fetch(KV_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + KV_TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) })
+    .then(function (r) { return r.json().then(function (j) { if (!r.ok || (j && j.error)) throw new Error('kv'); return j.result; }); });
+}
+function out(res, code, obj) { res.statusCode = code; res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify(obj)); }
+function body(req) {
+  if (req.body && typeof req.body === 'object') return Promise.resolve(req.body);
+  return new Promise(function (ok) { var d = ''; req.on('data', function (c) { d += c; if (d.length > 1e6) req.destroy(); }); req.on('end', function () { try { ok(JSON.parse(d || '{}')); } catch (e) { ok({}); } }); req.on('error', function () { ok({}); }); });
+}
+function clean(v, max) { return (v == null ? '' : String(v)).slice(0, max || 400); }
+function digits(s) { return String(s || '').replace(/\D/g, '').slice(-10); }
+function ymd(ms) { return new Date(ms).toLocaleDateString('en-CA', { timeZone: TZ }); }
+function num(v) { return Number(String(v == null ? '' : v).replace(/[^\d.]/g, '')) || 0; }
+
+/* ---- auth ---- */
+function mac(s) { return crypto.createHmac('sha256', SECRET).update(s).digest('base64url'); }
+function same(a, b) { a = Buffer.from(String(a)); b = Buffer.from(String(b)); return a.length === b.length && crypto.timingSafeEqual(a, b); }
+function signedIn(req) {
+  var t = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').split('.');
+  return t.length === 2 && same(t[1], mac(t[0])) && Number(t[0]) > Date.now();
+}
+async function limited(req, name, max, secs) {
+  var ip = clean(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || 'unknown').split(',')[0].trim(), key = 'truj:trk:rl:' + name + ':' + ip;
+  await kv(['SET', key, '0', 'EX', String(secs), 'NX']);
+  return Number(await kv(['INCR', key])) > max;
+}
+
+/* ---- leads ---- */
+async function getLeads() {
+  var a = (await kv(['HGETALL', LEADS])) || [], o = [];
+  for (var i = 0; i + 1 < a.length; i += 2) try { var l = JSON.parse(a[i + 1]); l.id = a[i]; o.push(l); } catch (e) {}
+  return o;
+}
+async function getLead(id) { var v = await kv(['HGET', LEADS, id]); return v ? JSON.parse(v) : null; }
+function putLead(id, l) { var c = Object.assign({}, l); delete c.id; return kv(['HSET', LEADS, id, JSON.stringify(c)]); }
+function newId(name) { return (clean(name).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16) || 'lead') + '-' + crypto.randomBytes(3).toString('hex'); }
+function apply(lead, d) {
+  FIELDS.forEach(function (k) { if (d[k] !== undefined) lead[k] = NUMERIC[k] ? num(d[k]) : clean(d[k], k === 'scope' ? 4000 : 400); });
+  if (!STATUSES[lead.status]) lead.status = 'New';
+  return lead;
+}
+async function leadRoute(b, res) {
+  var id = clean(b.id, 40).replace(/[^\w-]/g, '');
+  if (b.op === 'upsert') {
+    var l = apply({}, b.data || {});
+    l.notes = (Array.isArray((b.data || {}).notes) ? b.data.notes : []).slice(0, 200).map(function (n) { return { t: num(n.t) || Date.now(), text: clean(n.text, 4000) }; });
+    l.createdAt = l.createdAt || Date.now(); l.dateIn = l.dateIn || ymd(Date.now());
+    id = id || newId(l.name); await putLead(id, l);
+    return out(res, 200, { ok: true, id: id });
+  }
+  if (!id) return out(res, 400, { error: 'missing_id' });
+  if (b.op === 'delete') { await kv(['HDEL', LEADS, id]); return out(res, 200, { ok: true }); }
+  var cur = await getLead(id);
+  if (!cur) return out(res, 404, { error: 'not_found' });
+  if (b.op === 'addNote') {
+    var text = clean(b.text, 4000).trim(); if (!text) return out(res, 400, { error: 'empty_note' });
+    cur.notes = (cur.notes || []).concat([{ t: Date.now(), text: text }]);
+  } else if (b.op === 'patch') apply(cur, b.data || {});
+  else return out(res, 400, { error: 'bad_op' });
+  await putLead(id, cur);
+  return out(res, 200, { ok: true });
+}
+async function intake(req, b, res) {
+  if (clean(b._gotcha)) return out(res, 200, { ok: true });
+  var name = clean(b.name, 200).trim(), pd = digits(b.phone);
+  if (!name || pd.length < 10) return out(res, 400, { error: 'missing_fields' });
+  if (await limited(req, 'intake', 20, 3600)) return out(res, 429, { error: 'slow_down' });
+  var service = clean(b.service, 100), now = Date.now();
+  var twin = (await getLeads()).some(function (l) { return digits(l.phone) === pd && l.service === service && now - l.createdAt < 3 * 864e5; });
+  if (twin) return out(res, 200, { ok: true, dedup: true });
+  var page = clean(b.page, 800), q; try { q = new URL(page).searchParams; } catch (e) { q = new URLSearchParams(); }
+  var us = clean(q.get('utm_source'), 60).toLowerCase(), src = 'Website';
+  if (q.get('gclid') || q.get('gad_source') || /google/.test(us)) src = 'Google Ads';
+  else if (q.get('fbclid') || /facebook|instagram|meta|^fb$|^ig$/.test(us)) src = 'Facebook ad';
+  else if (us) src = us.charAt(0).toUpperCase() + us.slice(1);
+  await putLead(newId(name), apply({ notes: [] }, { name: name, status: 'New', phone: pd.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3'), service: service, address: b.address, scope: b.scope, source: src, dateIn: ymd(now), createdAt: now }));
+  return out(res, 200, { ok: true });
+}
+
+/* ---- marketing ---- */
+async function marketing(b, res) {
+  var cur = JSON.parse((await kv(['GET', MKT])) || '{}'), d = b.data || {};
+  ['period', 'metaStatus', 'googStatus'].forEach(function (k) { if (d[k] !== undefined) cur[k] = clean(d[k], 120); });
+  ['metaBudget', 'metaSpend', 'metaLeads', 'metaSpendAll', 'googBudget', 'googSpend', 'googClicks', 'googLeads', 'googSpendAll'].forEach(function (k) { if (d[k] !== undefined && d[k] !== null) cur[k] = num(d[k]); });
+  cur.updatedAt = Date.now(); await kv(['SET', MKT, JSON.stringify(cur)]);
+  return out(res, 200, { ok: true, marketing: cur });
+}
+
+/* ---- revenue, straight from Urable (amounts there are in cents) ---- */
+async function urablePages(query, stop) {
+  var all = [], after = '';
+  for (var n = 0; n < 80; n++) {
+    var r = await fetch(URABLE + '/jobs?limit=100&' + query + (after ? '&startAfter=' + encodeURIComponent(after) : ''), { headers: { Authorization: 'Bearer ' + process.env.URABLE_API_KEY } });
+    var j = await r.json(); if (!r.ok || !j.success) throw new Error('urable ' + r.status);
+    var d = j.data || []; all = all.concat(d);
+    if (d.length < 100 || (stop && stop(d[d.length - 1]))) return all;
+    after = d[d.length - 1].id;
+  }
+  return all;
+}
+async function buildRevenue() {
+  var now = Date.now(), r = await Promise.all([
+    urablePages('status=completed'), urablePages('status=archived'),
+    urablePages('orderBy=start&status=scheduled', function (j) { return j.start < now - 2 * 864e5; }), urablePages('status=in%20progress')]);
+  var done = {}, ahead = {}, skipped = 0, seen = {};
+  function add(map, t, job) {
+    var k = ymd(t), i = job.invoice || {}, x = map[k] || (map[k] = [0, 0, 0]);
+    x[0] += Math.round(Number(i.total) || 0); x[1] += Math.round(Number(i.amountPaid) || 0); x[2]++;
+  }
+  // Archived jobs only count if they were actually finished first.
+  r[0].concat(r[1].filter(function (j) { return j.completedAt; })).forEach(function (j) {
+    if (seen[j.id]) return; seen[j.id] = 1;
+    var t = Number(j.start) || Number(j.completedAt); if (!t) { skipped++; return; } add(done, t, j);
+  });
+  r[2].concat(r[3]).forEach(function (j) { if (!seen[j.id] && j.start) { seen[j.id] = 1; if (ymd(j.start) >= ymd(now)) add(ahead, j.start, j); } });
+  return { done: done, ahead: ahead, skipped: skipped, at: now };
+}
+async function revenue(req, res) {
+  if (!process.env.URABLE_API_KEY) return out(res, 503, { error: 'no_urable_key' });
+  var c = null; try { c = JSON.parse((await kv(['GET', REV])) || 'null'); } catch (e) {}
+  if (c && Date.now() - c.at < REV_FRESH) return out(res, 200, c);
+  try { var f = await buildRevenue(); await kv(['SET', REV, JSON.stringify(f)]); return out(res, 200, f); }
+  catch (e) { if (c) { c.stale = true; return out(res, 200, c); } return out(res, 502, { error: 'urable_unavailable' }); }
+}
+
+module.exports = async function (req, res) {
+  var r = new URL(req.url, 'http://x').searchParams.get('r') || '', get = r === 'state' || r === 'revenue';
+  if (!KV_URL || !SECRET) return out(res, 503, { error: 'not_configured' });
+  if (req.method !== (get ? 'GET' : 'POST')) return out(res, 405, { error: 'method' });
+  try {
+    var b = get ? {} : await body(req);
+    if (r === 'intake') return await intake(req, b, res);
+    if (r === 'auth') {
+      if (await limited(req, 'auth', 10, 900)) return out(res, 429, { error: 'too_many_tries' });
+      if (!same(clean(b.password), PASSWORD)) return out(res, 401, { error: 'bad_password' });
+      var exp = String(Date.now() + 30 * 864e5); return out(res, 200, { token: exp + '.' + mac(exp) });
+    }
+    if (!signedIn(req)) return out(res, 401, { error: 'unauthorized' });
+    if (r === 'state') return out(res, 200, { leads: await getLeads(), marketing: JSON.parse((await kv(['GET', MKT])) || 'null') });
+    if (r === 'revenue') return await revenue(req, res);
+    if (r === 'lead') return await leadRoute(b, res);
+    if (r === 'marketing') return await marketing(b, res);
+    return out(res, 404, { error: 'not_found' });
+  } catch (e) { return out(res, 500, { error: 'server' }); }
+};

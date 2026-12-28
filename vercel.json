@@ -1,7 +1,33 @@
 {
   "cleanUrls": true,
   "functions": {
-    "api/ghl-reply.js": { "maxDuration": 60 },
-    "api/slots.js": { "maxDuration": 30 }
-  }
+    "api/ghl-reply.js": {
+      "maxDuration": 60
+    },
+    "api/slots.js": {
+      "maxDuration": 30
+    },
+    "api/tracker.js": {
+      "maxDuration": 60
+    }
+  },
+  "headers": [
+    {
+      "source": "/tracker",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    }
+  ]
 }
