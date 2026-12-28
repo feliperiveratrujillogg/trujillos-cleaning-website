@@ -111,10 +111,10 @@ async function marketing(b, res) {
 }
 
 /* ---- revenue, straight from Urable (amounts there are in cents) ---- */
-async function urablePages(query, stop) {
+async function urablePages(query, stop, kind, key) {
   var all = [], after = '';
   for (var n = 0; n < 80; n++) {
-    var r = await fetch(URABLE + '/jobs?limit=100&' + query + (after ? '&startAfter=' + encodeURIComponent(after) : ''), { headers: { Authorization: 'Bearer ' + process.env.URABLE_API_KEY } });
+    var r = await fetch(URABLE + '/' + (kind || 'jobs') + '?limit=100&' + query + (after ? '&startAfter=' + encodeURIComponent(after) : ''), { headers: { Authorization: 'Bearer ' + (key || process.env.URABLE_API_KEY) } });
     var j = await r.json(); if (!r.ok || !j.success) throw new Error('urable ' + r.status);
     var d = j.data || []; all = all.concat(d);
     if (d.length < 100 || (stop && stop(d[d.length - 1]))) return all;
@@ -137,7 +137,33 @@ async function buildRevenue() {
     var t = Number(j.start) || Number(j.completedAt); if (!t) { skipped++; return; } add(done, t, j);
   });
   r[2].concat(r[3]).forEach(function (j) { if (!seen[j.id] && j.start) { seen[j.id] = 1; if (ymd(j.start) >= ymd(now)) add(ahead, j.start, j); } });
-  return { done: done, ahead: ahead, skipped: skipped, at: now };
+  var matched = null;
+  try { matched = await matchLeads(r[0].concat(r[1].filter(function (j) { return j.completedAt; }), r[2], r[3])); } catch (e) { /* revenue still works without it */ }
+  return { done: done, ahead: ahead, skipped: skipped, matched: matched, at: now };
+}
+/* A lead whose phone has a Urable job on or after the day they reached out is marked Won, once.
+   If someone changes the status afterwards, it stays the way they left it. */
+async function matchLeads(jobs) {
+  var leads = (await getLeads()).filter(function (l) { return !l.urableJob && l.status !== 'Won' && digits(l.phone).length === 10; });
+  if (!leads.length) return 0;
+  var people = await urablePages('', null, 'customers', process.env.URABLE_BOOKING_KEY), phone = {}, byPhone = {}, n = 0;
+  people.forEach(function (c) { phone[c.id] = (c.phoneNumbers || []).map(function (p) { return digits(p && (p.value || p)); }); });
+  jobs.forEach(function (j) {
+    var ref = String((j.customerRef && j.customerRef.id) || j.customerRef || j.customerId || '').split('/').pop();
+    if (j.start) (phone[ref] || []).forEach(function (p) { if (p.length === 10) (byPhone[p] = byPhone[p] || []).push(j); });
+  });
+  for (var i = 0; i < leads.length; i++) {
+    var l = leads[i], from = l.createdAt - 864e5;
+    var j = (byPhone[digits(l.phone)] || []).filter(function (x) { return x.start >= from; }).sort(function (a, b) { return a.start - b.start; })[0];
+    if (!j) continue;
+    var fresh = await getLead(l.id); if (!fresh || fresh.urableJob || fresh.status === 'Won') continue;
+    var price = Math.round(((j.invoice || {}).total || 0) / 100);
+    fresh.urableJob = String(j.id); fresh.status = 'Won'; fresh.statusAt = Date.now();
+    if (price) { fresh.budgetValue = price; fresh.budgetLabel = '$' + price.toLocaleString('en-US'); }
+    fresh.notes = (fresh.notes || []).concat([{ t: Date.now(), text: 'Matched to a Urable job on ' + new Date(j.start).toLocaleDateString('en-US', { timeZone: TZ, month: 'short', day: 'numeric', year: 'numeric' }) + '.' }]);
+    await putLead(l.id, fresh); n++;
+  }
+  return n;
 }
 async function revenue(req, res) {
   if (!process.env.URABLE_API_KEY) return out(res, 503, { error: 'no_urable_key' });
