@@ -1246,11 +1246,11 @@ body.sr-open{overflow:hidden}
           </select>
         </div>
 
-        <!-- Christmas special ($31 off first detail or house wash): shown automatically until the end of Dec 25, 2026 (Eastern), then hides itself -->
+        <!-- New Year special ($31 off first detail): shown automatically through Jan 31, 2027 (Eastern), then hides itself -->
         <div class="sr-xmas" id="srXmas" hidden>
-          <span class="sr-xmas-title">&#127876; Christmas Special: $31 Off Your First <span id="srXmasWhat">Detail</span></span>
-          <span class="sr-xmas-sub">First-time customers only. Ends December 25.</span>
-          <label class="sr-xmas-check"><input type="checkbox" id="srXmasClaim" name="christmasSpecial" value="Yes"><span>Yes, I want $31 off my first <span id="srXmasWhat2">detail</span></span></label>
+          <span class="sr-xmas-title">&#127881; New Year Special: $31 Off Your First <span id="srXmasWhat">Detail</span></span>
+          <span class="sr-xmas-sub">First-time customers only. Ends January 31.</span>
+          <label class="sr-xmas-check"><input type="checkbox" id="srXmasClaim" name="newYearSpecial" value="Yes"><span>Yes, I want $31 off my first <span id="srXmasWhat2">detail</span></span></label>
         </div>
 
         <!-- Car Detailing questions (shown only for Car Detailing) -->
@@ -1699,11 +1699,11 @@ const SITE_CONFIG = {
     var srSubmitting = false;
     var srShowedSuccess = false;
     var srSpecialActive = false;
-    /* Christmas special ($31 off first detail). Shows until XMAS_END, then disappears on its own. */
-    var XMAS_END = new Date("2026-12-26T00:00:00-05:00");
+    /* New Year special ($31 off first detail). Shows until XMAS_END (end of Jan 31, 2027 Eastern), then disappears on its own. */
+    var XMAS_END = new Date("2027-02-01T00:00:00-05:00");
     var srXmas = document.getElementById("srXmas");
     var srXmasClaim = document.getElementById("srXmasClaim");
-    function srXmasLive() { return false; /* Christmas offer ended early (Dec 23) */ }
+    function srXmasLive() { return Date.now() < XMAS_END.getTime(); }
 
     function srIsCar() { return srService.value === "Car Detailing"; }
 
@@ -1760,13 +1760,13 @@ const SITE_CONFIG = {
       if (e.key === "Escape" && !srOverlay.hidden) srClose();
     });
 
-    /* Christmas landing link: trujilloscleaning.com/?special=christmas opens the form
+    /* Special landing link: trujilloscleaning.com/?special=newyear (or the old ?special=christmas) opens the form
        with Car Detailing picked and the $31 off box already checked. After Christmas
        the link still opens the form, just without the offer. */
     (function () {
       var sp = null;
       try { sp = (new URLSearchParams(location.search).get("special") || "").toLowerCase(); } catch (e) {}
-      if (sp !== "christmas" && sp !== "31") return;
+      if (["christmas", "31", "newyear", "new-year", "ny"].indexOf(sp) < 0) return;   /* ?special=newyear for the New Year video */
       var live = srXmasLive();
       var house = false; /* $31 off is detailing only */
       if (live) {
@@ -1970,7 +1970,7 @@ const SITE_CONFIG = {
         data.petHair = srRadioValue("petHair");
         data.stains = srRadioValue("stains");
         data.additionalServices = srAddons.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
-        if (srXmasClaim.checked && srXmasLive()) data.christmasSpecial = "Yes, claimed $31 off first " + (srService.value === "Pressure Washing" ? "house wash" : "detail");
+        if (srXmasClaim.checked && srXmasLive()) data.newYearSpecial = "Yes, claimed $31 off first detail (New Year special)";
       }
       if (srService.value === "Window Cleaning") {
         data.windowCount = srWindowCount.value.trim();
@@ -2010,7 +2010,7 @@ const SITE_CONFIG = {
     function srBuildSms(data) {
       var lines = ["Service Request — " + data.service];
       if (data.special) lines.push("Offer: " + data.special);
-      if (data.christmasSpecial) lines.push("Christmas special: " + data.christmasSpecial.replace("Yes, claimed ", "") + " (claimed)");
+      if (data.newYearSpecial) lines.push("New Year special: $31 off first detail (claimed)");
       if (data.service === "Car Detailing") {
         lines.push("Vehicle: " + data.vehicle);
         lines.push("Pet hair: " + data.petHair);
@@ -2077,7 +2077,8 @@ const SITE_CONFIG = {
         pressureSqft: data.pressureSqft || "",
         rooms: data.rooms || "",
         sqft: data.sqft || "",
-        notes: data.notes || "",
+        notes: (data.newYearSpecial ? "CLAIMED $31 OFF NEW YEAR SPECIAL (first detail). " : "") + (data.notes || ""),
+        special: data.newYearSpecial ? "New Year $31 off" : "",
         smsServiceConsent: data.smsServiceConsent || "",
         smsMarketingConsent: data.smsMarketingConsent || "",
         page: data.page || ""

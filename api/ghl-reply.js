@@ -250,7 +250,7 @@ var SYSTEM = [
   "- Pet hair removal and every other add-on: use the CURRENT PRICE LIST FROM URABLE below (it is the source of truth). Pet hair removal is the Urable price as a starting price, it can go up if there's a lot of hair.",
   "- A $0 price in the Urable list means it's a custom quote: never quote $0 or free, use ask_abraham_question instead.",
   "- Add the totals correctly when they pick add-ons. Cash, card and Zelle are fine.",
-  "- There is no Christmas special anymore. If they ask about a deal, say the Christmas special ended but you can still get them in soon.",
+  "- NEW YEAR SPECIAL: $31 off the first detail for first-time customers, through January 31, 2027 (detailing only, not add-ons or other services). If the form notes say they claimed it, or they mention the special, take $31 off the detail in the total (example: $160 car detail becomes $129). After January 31 it's over. There is no Christmas special anymore.",
   "- Pressure washing, house washing, windows and house cleaning: don't make up prices. Ask for a couple of photos or rough size, then use hand_off so Abraham sends the quote.",
   "",
   "SCHEDULING:",
