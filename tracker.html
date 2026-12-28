@@ -404,10 +404,10 @@ function sourceCounts(){var m={};leads.forEach(function(l){var k=(l.source||"Oth
 
 function renderStats(){
   var s=stats(),row=$("statsRow");row.hidden=false;row.innerHTML="";
-  var n=new Date(),m0=new Date(n.getFullYear(),n.getMonth(),1).getTime(),t1=today0()+DAY,mv=0,mj=0,av=0,aj=0;
-  if(rev){mv=sumDays(rev.done,m0,t1);mj=sumDays(rev.done,m0,t1,"n");av=sumDays(rev.ahead,today0(),1e15);aj=sumDays(rev.ahead,today0(),1e15,"n");}
+  var n=new Date(),m0=new Date(n.getFullYear(),n.getMonth(),1).getTime(),t1=today0()+DAY,mv=0,mj=0,mt=0,av=0,aj=0;
+  if(rev){mv=sumDays(rev.done,m0,t1);mj=sumDays(rev.done,m0,t1,"n");mt=sumDays(rev.done,m0,t1,"tip");av=sumDays(rev.ahead,today0(),1e15);aj=sumDays(rev.ahead,today0(),1e15,"n");}
   var mon=n.toLocaleDateString("en-US",{month:"long"}),dash=function(v){return rev?v:"—";};
-  [[mon,dash(usd.format(mv)),dash(mj)+" jobs done",true],["Average job",dash(mj?usd.format(mv/mj):"—"),mon,true],["Booked ahead",dash(usd.format(av)),dash(aj)+" jobs scheduled",true],
+  [[mon,dash(usd.format(mv)),dash(mj)+" jobs, "+dash(usd.format(mt))+" in tips",true],["Average job",dash(mj?usd.format((mv-mt)/mj):"—"),mon+", before tips",true],["Booked ahead",dash(usd.format(av)),dash(aj)+" jobs scheduled",true],
    ["Leads",s.total,"all time"],["Active",s.active,"New + Contacted + Quoted"],["Won",s.won,"booked, matched to Urable"]]
   .forEach(function(d){var t=el("div","stat"+(d[3]?" gold":""));t.appendChild(el("div","k",d[0]));t.appendChild(el("div","v",String(d[1])));if(d[2])t.appendChild(el("div","s",d[2]));row.appendChild(t);});
   $("leadsCount").textContent=s.total;
@@ -421,7 +421,7 @@ var RLABEL={"1W":"past week","1M":"past month","3M":"past 3 months","YTD":"this 
 function dayT(k){return new Date(k+"T00:00:00").getTime();}
 function today0(){var d=new Date();d.setHours(0,0,0,0);return d.getTime();}
 function shortDate(t,y){return new Date(t).toLocaleDateString("en-US",y?{month:"short",day:"numeric",year:"numeric"}:{month:"short",day:"numeric"});}
-function dayList(m){return Object.keys(m||{}).map(function(k){return {t:dayT(k),v:m[k][0]/100,p:m[k][1]/100,n:m[k][2]};}).sort(function(a,b){return a.t-b.t;});}
+function dayList(m){return Object.keys(m||{}).map(function(k){return {t:dayT(k),v:(m[k][0]+(m[k][3]||0))/100,n:m[k][2],tip:(m[k][3]||0)/100};}).sort(function(a,b){return a.t-b.t;});}
 function sumDays(d,a,b,f){return d.reduce(function(s,x){return x.t>=a&&x.t<b?s+x[f||"v"]:s;},0);}
 function loadRevenue(){return api("revenue").then(function(r){rev={done:dayList(r.done),ahead:dayList(r.ahead),at:r.at,stale:!!r.stale};revErr=false;if(loaded){renderStats();renderChart();}if(r.matched&&r.matched.won)refreshSoon();}).catch(function(e){if(e&&e.code==="unauthorized"){showGate();return;}revErr=true;renderChart();});}
 function svgEl(n,a){var e=document.createElementNS("http://www.w3.org/2000/svg",n);for(var k in a)e.setAttribute(k,a[k]);return e;}
@@ -432,7 +432,7 @@ function renderChart(){
   var t1=today0()+DAY,first=rev.done.length?rev.done[0].t:t1-30*DAY,days=null,t0;
   RANGES.forEach(function(r){if(r[0]===chartRange)days=r[1];});
   t0=days===null?first:days===0?new Date(new Date().getFullYear(),0,1).getTime():(function(){var d=new Date(t1);d.setDate(d.getDate()-days);return d.getTime();})();
-  var span=t1-t0,total=sumDays(rev.done,t0,t1),jobs=sumDays(rev.done,t0,t1,"n"),aheadV=sumDays(rev.ahead,today0(),1e15);
+  var span=t1-t0,total=sumDays(rev.done,t0,t1),jobs=sumDays(rev.done,t0,t1,"n"),tips=sumDays(rev.done,t0,t1,"tip"),aheadV=sumDays(rev.ahead,today0(),1e15);
   var booked=chartMode==="booked"&&rev.ahead.length>0,tEnd=booked?rev.ahead[rev.ahead.length-1].t+DAY:t1;
   var pts=[{t:t0,v:0,d:0}],run=0;
   rev.done.forEach(function(x){if(x.t>=t0&&x.t<t1){run+=x.v;pts.push({t:Math.min(x.t+DAY,t1),v:run,d:x.v,n:x.n});}});
@@ -479,7 +479,7 @@ function renderChart(){
   svg.addEventListener("pointermove",show);svg.addEventListener("pointerdown",show);["pointerleave","pointercancel"].forEach(function(n){svg.addEventListener(n,hide);});
   svg.addEventListener("pointerup",function(e){if(e.pointerType!=="mouse")hide();});
   var rg=el("div","cc-ranges");RANGES.forEach(function(r){var b=el("button",null,r[0]);b.type="button";b.setAttribute("aria-pressed",chartRange===r[0]?"true":"false");b.onclick=function(){chartRange=r[0];renderChart();};rg.appendChild(b);});card.appendChild(rg);
-  card.appendChild(el("div","cc-foot",jobs+(jobs===1?" job":" jobs")+" done, "+RLABEL[chartRange]+". From Urable, "+(rev.stale?"last reached ":"updated ")+new Date(rev.at).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+"."));
+  card.appendChild(el("div","cc-foot",jobs+(jobs===1?" job":" jobs")+" done, "+RLABEL[chartRange]+(tips?". Includes "+usd.format(tips)+" in tips":"")+". From Urable, "+(rev.stale?"last reached ":"updated ")+new Date(rev.at).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+"."));
 }
 (function(){var t;window.addEventListener("resize",function(){clearTimeout(t);t=setTimeout(function(){if(tab==="leads"){chartScrub=false;renderChart();}},150);});})();
 
