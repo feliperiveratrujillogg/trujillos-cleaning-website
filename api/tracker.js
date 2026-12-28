@@ -17,7 +17,7 @@ var URABLE = process.env.URABLE_BASE || 'https://app.urable.com/api/v1';
 var SECRET = KV_TOKEN && PASSWORD ? crypto.createHash('sha256').update(['truj-tracker', process.env.AUTH_SECRET || '', KV_TOKEN, PASSWORD].join('|')).digest() : null;
 var TZ = 'America/New_York';
 var LEADS = 'truj:trk:leads', MKT = 'truj:trk:marketing', REV = 'truj:trk:revenue';
-var REV_FRESH = 10 * 60000;
+var REV_FRESH = 10 * 60000, REV_V = 2;
 var STATUSES = { New: 1, Contacted: 1, Quoted: 1, Won: 1, Lost: 1 };
 var FIELDS = ['name', 'status', 'phone', 'service', 'budgetLabel', 'budgetValue', 'city', 'timeline', 'source', 'email', 'address', 'scope', 'nextStep', 'dateIn', 'createdAt', 'statusAt'];
 var NUMERIC = { budgetValue: 1, createdAt: 1, statusAt: 1 };
@@ -134,22 +134,24 @@ async function buildRevenue() {
   // Archived jobs only count if they were actually finished first.
   r[0].concat(r[1].filter(function (j) { return j.completedAt; })).forEach(function (j) {
     if (seen[j.id]) return; seen[j.id] = 1;
-    var t = Number(j.start) || Number(j.completedAt); if (!t) { skipped++; return; } add(done, t, j);
+    var t = Number(j.completedAt) || Number(j.start);   // same date Urable's own report uses
+    if (!t) { skipped++; return; } add(done, t, j);
   });
   r[2].concat(r[3]).forEach(function (j) { if (!seen[j.id] && j.start) { seen[j.id] = 1; if (ymd(j.start) >= ymd(now)) add(ahead, j.start, j); } });
   var matched = null;
   try { matched = await matchLeads(r[0].concat(r[1].filter(function (j) { return j.completedAt; }), r[2], r[3])); } catch (e) { /* revenue still works without it */ }
-  return { done: done, ahead: ahead, skipped: skipped, matched: matched, at: now };
+  return { done: done, ahead: ahead, v: REV_V, skipped: skipped, matched: matched, at: now };
 }
 /* A lead whose phone has a Urable job on or after the day they reached out is marked Won, once.
    If someone changes the status afterwards, it stays the way they left it. */
 async function matchLeads(jobs) {
   var leads = (await getLeads()).filter(function (l) { return !l.urableJob && l.status !== 'Won' && digits(l.phone).length === 10; });
-  if (!leads.length) return 0;
-  var people = await urablePages('', null, 'customers', process.env.URABLE_BOOKING_KEY), phone = {}, byPhone = {}, n = 0;
+  if (!leads.length) return { won: 0 };
+  var people = await urablePages('', null, 'customers', process.env.URABLE_BOOKING_KEY), phone = {}, byPhone = {}, n = 0, linked = 0;
   people.forEach(function (c) { phone[c.id] = (c.phoneNumbers || []).map(function (p) { return digits(p && (p.value || p)); }); });
   jobs.forEach(function (j) {
     var ref = String((j.customerRef && j.customerRef.id) || j.customerRef || j.customerId || '').split('/').pop();
+    if (phone[ref] && phone[ref].length) linked++;
     if (j.start) (phone[ref] || []).forEach(function (p) { if (p.length === 10) (byPhone[p] = byPhone[p] || []).push(j); });
   });
   for (var i = 0; i < leads.length; i++) {
@@ -163,12 +165,15 @@ async function matchLeads(jobs) {
     fresh.notes = (fresh.notes || []).concat([{ t: Date.now(), text: 'Matched to a Urable job on ' + new Date(j.start).toLocaleDateString('en-US', { timeZone: TZ, month: 'short', day: 'numeric', year: 'numeric' }) + '.' }]);
     await putLead(l.id, fresh); n++;
   }
-  return n;
+  var known = {}; Object.keys(phone).forEach(function (k) { phone[k].forEach(function (p) { known[p] = 1; }); });
+  // Counts only, to see how well leads line up with Urable customers.
+  return { won: n, checked: leads.length, customers: people.length, customersWithPhone: Object.keys(phone).filter(function (k) { return phone[k].some(function (p) { return p.length === 10; }); }).length,
+    jobs: jobs.length, jobsLinked: linked, leadsInUrable: leads.filter(function (l) { return known[digits(l.phone)]; }).length, leadsWithAnyJob: leads.filter(function (l) { return byPhone[digits(l.phone)]; }).length };
 }
 async function revenue(req, res) {
   if (!process.env.URABLE_API_KEY) return out(res, 503, { error: 'no_urable_key' });
   var c = null; try { c = JSON.parse((await kv(['GET', REV])) || 'null'); } catch (e) {}
-  if (c && Date.now() - c.at < REV_FRESH) return out(res, 200, c);
+  if (c && c.v === REV_V && Date.now() - c.at < REV_FRESH) return out(res, 200, c);
   try { var f = await buildRevenue(); await kv(['SET', REV, JSON.stringify(f)]); return out(res, 200, f); }
   catch (e) { if (c) { c.stale = true; return out(res, 200, c); } return out(res, 502, { error: 'urable_unavailable' }); }
 }

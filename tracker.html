@@ -423,7 +423,7 @@ function today0(){var d=new Date();d.setHours(0,0,0,0);return d.getTime();}
 function shortDate(t,y){return new Date(t).toLocaleDateString("en-US",y?{month:"short",day:"numeric",year:"numeric"}:{month:"short",day:"numeric"});}
 function dayList(m){return Object.keys(m||{}).map(function(k){return {t:dayT(k),v:m[k][0]/100,p:m[k][1]/100,n:m[k][2]};}).sort(function(a,b){return a.t-b.t;});}
 function sumDays(d,a,b,f){return d.reduce(function(s,x){return x.t>=a&&x.t<b?s+x[f||"v"]:s;},0);}
-function loadRevenue(){return api("revenue").then(function(r){rev={done:dayList(r.done),ahead:dayList(r.ahead),at:r.at,stale:!!r.stale};revErr=false;if(loaded){renderStats();renderChart();}if(r.matched)refreshSoon();}).catch(function(e){if(e&&e.code==="unauthorized"){showGate();return;}revErr=true;renderChart();});}
+function loadRevenue(){return api("revenue").then(function(r){rev={done:dayList(r.done),ahead:dayList(r.ahead),at:r.at,stale:!!r.stale};revErr=false;if(loaded){renderStats();renderChart();}if(r.matched&&r.matched.won)refreshSoon();}).catch(function(e){if(e&&e.code==="unauthorized"){showGate();return;}revErr=true;renderChart();});}
 function svgEl(n,a){var e=document.createElementNS("http://www.w3.org/2000/svg",n);for(var k in a)e.setAttribute(k,a[k]);return e;}
 function renderChart(){
   var card=$("chartCard");if(!card||chartScrub||!loaded)return;
