@@ -170,6 +170,19 @@ async function matchLeads(jobs) {
   return { won: n, checked: leads.length, customers: people.length, customersWithPhone: Object.keys(phone).filter(function (k) { return phone[k].some(function (p) { return p.length === 10; }); }).length,
     jobs: jobs.length, jobsLinked: linked, leadsInUrable: leads.filter(function (l) { return known[digits(l.phone)]; }).length, leadsWithAnyJob: leads.filter(function (l) { return byPhone[digits(l.phone)]; }).length };
 }
+/* Temporary: which Urable fields hold tips. Field names and sums only, no customer data. */
+async function tipcheck(res) {
+  var js = await urablePages('status=completed'), sums = {}, inv = {};
+  js.forEach(function (j) {
+    Object.keys(j.invoice || {}).forEach(function (k) { inv[k] = typeof j.invoice[k]; });
+    (function walk(o, path, d) { if (!o || typeof o !== 'object' || d > 6) return; Object.keys(o).forEach(function (k) {
+      var q = Array.isArray(o) ? path + '[]' : path + '.' + (/^[A-Za-z]{2,30}$/.test(k) ? k : '*');
+      if (typeof o[k] === 'number' && /tip|gratuity|total|amount|paid/i.test(q)) { var x = sums[q] || (sums[q] = [0, 0]); x[0] += o[k]; x[1]++; }
+      else if (typeof o[k] === 'object') walk(o[k], q, d + 1); }); })(j, '', 0);
+  });
+  var pay = {}; try { var pr = await fetch(URABLE + '/payments?limit=5', { headers: { Authorization: 'Bearer ' + process.env.URABLE_API_KEY } }); pay = { status: pr.status }; } catch (e) {}
+  return out(res, 200, { jobs: js.length, sums: sums, invoice: inv, payments: pay });
+}
 async function revenue(req, res) {
   if (!process.env.URABLE_API_KEY) return out(res, 503, { error: 'no_urable_key' });
   var c = null; try { c = JSON.parse((await kv(['GET', REV])) || 'null'); } catch (e) {}
@@ -179,7 +192,7 @@ async function revenue(req, res) {
 }
 
 module.exports = async function (req, res) {
-  var r = new URL(req.url, 'http://x').searchParams.get('r') || '', get = r === 'state' || r === 'revenue';
+  var r = new URL(req.url, 'http://x').searchParams.get('r') || '', get = r === 'state' || r === 'revenue' || r === 'tipcheck';
   if (!KV_URL || !SECRET) return out(res, 503, { error: 'not_configured' });
   if (req.method !== (get ? 'GET' : 'POST')) return out(res, 405, { error: 'method' });
   try {
@@ -193,6 +206,7 @@ module.exports = async function (req, res) {
     if (!signedIn(req)) return out(res, 401, { error: 'unauthorized' });
     if (r === 'state') return out(res, 200, { leads: await getLeads(), marketing: JSON.parse((await kv(['GET', MKT])) || 'null') });
     if (r === 'revenue') return await revenue(req, res);
+    if (r === 'tipcheck') return await tipcheck(res);
     if (r === 'lead') return await leadRoute(b, res);
     if (r === 'marketing') return await marketing(b, res);
     return out(res, 404, { error: 'not_found' });
