@@ -180,8 +180,10 @@ async function tipcheck(res) {
       if (typeof o[k] === 'number' && /tip|gratuity|total|amount|paid/i.test(q)) { var x = sums[q] || (sums[q] = [0, 0]); x[0] += o[k]; x[1]++; }
       else if (typeof o[k] === 'object') walk(o[k], q, d + 1); }); })(j, '', 0);
   });
-  var pay = {}; try { var pr = await fetch(URABLE + '/payments?limit=5', { headers: { Authorization: 'Bearer ' + process.env.URABLE_API_KEY } }); pay = { status: pr.status }; } catch (e) {}
-  return out(res, 200, { jobs: js.length, sums: sums, invoice: inv, payments: pay });
+  var o = { over: 0, overN: 0, short: 0, shortN: 0, partial: 0, months: {} };
+  js.forEach(function (j) { var i = j.invoice || {}, d = (i.amountPaid || 0) - (i.total || 0); if (d > 0) { o.over += d; o.overN++; var m = ymd(j.completedAt || j.start).slice(0, 7); o.months[m] = (o.months[m] || 0) + d; } else if (d < 0) { o.short -= d; o.shortN++; if (i.amountPaid) o.partial++; } });
+  var pay = {}; try { var pr = await fetch(URABLE + '/payments?limit=5', { headers: { Authorization: 'Bearer ' + process.env.URABLE_BOOKING_KEY } }); pay = { status: pr.status }; } catch (e) {}
+  return out(res, 200, { jobs: js.length, sums: sums, invoice: inv, payments: pay, diff: o });
 }
 async function revenue(req, res) {
   if (!process.env.URABLE_API_KEY) return out(res, 503, { error: 'no_urable_key' });
