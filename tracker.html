@@ -171,6 +171,7 @@ a.phone{font-family:'Space Mono',monospace;font-weight:700;font-size:14px;color:
 .cc-modes button,.cc-ranges button{font-family:inherit;font-weight:700;font-size:12px;padding:8px 11px;border-radius:7px;border:1px solid transparent;background:none;color:var(--muted);cursor:pointer;}
 .cc-modes button{border-color:var(--border);}
 .cc-modes button[aria-pressed="true"],.cc-ranges button[aria-pressed="true"]{background:var(--won-bg);border-color:var(--won);color:var(--won);}
+@media (max-width:520px){.cc-head{flex-direction:column;}.cc-modes{width:100%;}.cc-modes button{flex:1;}}
 .cc-svgwrap{position:relative;margin-top:10px;touch-action:pan-y;cursor:crosshair;}
 .cc-svgwrap svg{display:block;width:100%;height:170px;}
 .cc-lbl{position:absolute;top:-4px;transform:translateX(-50%);font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap;pointer-events:none;opacity:0;}
@@ -406,9 +407,10 @@ function renderStats(){
   var s=stats(),row=$("statsRow");row.hidden=false;row.innerHTML="";
   var n=new Date(),m0=new Date(n.getFullYear(),n.getMonth(),1).getTime(),t1=today0()+DAY,mv=0,mj=0,mt=0,av=0,aj=0;
   if(rev){mv=sumDays(rev.done,m0,t1);mj=sumDays(rev.done,m0,t1,"n");mt=sumDays(rev.done,m0,t1,"tip");av=sumDays(rev.ahead,today0(),1e15);aj=sumDays(rev.ahead,today0(),1e15,"n");}
+  var pp=pipelineOf(0,1e15);
   var mon=n.toLocaleDateString("en-US",{month:"long"}),dash=function(v){return rev?v:"—";};
   [[mon,dash(usd.format(mv)),dash(mj)+" jobs, "+dash(usd.format(mt))+" in tips",true],["Average job",dash(mj?usd.format((mv-mt)/mj):"—"),mon+", before tips",true],["Booked ahead",dash(usd.format(av)),dash(aj)+" jobs scheduled",true],
-   ["Leads",s.total,"all time"],["Active",s.active,"New + Contacted + Quoted"],["Won",s.won,"booked, matched to Urable"]]
+   ["Leads",s.total,"all time"],["Won",s.won,"booked, matched to Urable"],["Not closed",usd.format(pp.miss),(s.total-s.won)+" leads, estimated",true]]
   .forEach(function(d){var t=el("div","stat"+(d[3]?" gold":""));t.appendChild(el("div","k",d[0]));t.appendChild(el("div","v",String(d[1])));if(d[2])t.appendChild(el("div","s",d[2]));row.appendChild(t);});
   $("leadsCount").textContent=s.total;
 }
@@ -425,9 +427,70 @@ function dayList(m){return Object.keys(m||{}).map(function(k){return {t:dayT(k),
 function sumDays(d,a,b,f){return d.reduce(function(s,x){return x.t>=a&&x.t<b?s+x[f||"v"]:s;},0);}
 function loadRevenue(){return api("revenue").then(function(r){rev={done:dayList(r.done),ahead:dayList(r.ahead),at:r.at,stale:!!r.stale};revErr=false;if(loaded){renderStats();renderChart();}if(r.matched&&r.matched.won)refreshSoon();}).catch(function(e){if(e&&e.code==="unauthorized"){showGate();return;}revErr=true;renderChart();});}
 function svgEl(n,a){var e=document.createElementNS("http://www.w3.org/2000/svg",n);for(var k in a)e.setAttribute(k,a[k]);return e;}
+/* ---- Pipeline: what it would be if every lead had closed ----
+   Won leads count at their real price. The rest use the lead's own quote if it has one,
+   otherwise the typical price of won leads for that service (middle price, so one huge job
+   doesn't skew it). A service nobody has closed yet gets no guess. */
+function typicalPrices(){
+  var by={},o={};leads.forEach(function(l){var v=Number(l.budgetValue)||0;if(l.status==="Won"&&v)(by[l.service]=by[l.service]||[]).push(v);});
+  Object.keys(by).forEach(function(k){var a=by[k].sort(function(x,y){return x-y;}),m=a.length>>1;
+    o[k]=Math.round(a.length<5?a.reduce(function(x,y){return x+y;},0)/a.length:a.length%2?a[m]:(a[m-1]+a[m])/2);});
+  return o;
+}
+function pipelineOf(from,to){
+  var tp=typicalPrices(),o={won:0,wonN:0,miss:0,missN:0,none:0,days:[],tp:tp,used:{}},d={};
+  leads.forEach(function(l){
+    var t=Number(l.createdAt)||0;if(t<from||t>=to)return;
+    var won=l.status==="Won",q=Number(l.budgetValue)||0,v=q||(won?0:tp[l.service]||0),x=new Date(t);x.setHours(0,0,0,0);
+    var k=x.getTime();d[k]=d[k]||{t:k,w:0,m:0,n:0};d[k].n++;
+    if(won){o.won+=v;o.wonN++;d[k].w+=v;}else if(v){o.miss+=v;o.missN++;d[k].m+=v;if(!q)o.used[l.service]=v;}else o.none++;
+  });
+  o.days=Object.keys(d).map(function(k){return d[k];}).sort(function(a,b){return a.t-b.t;});
+  return o;
+}
+function renderPipe(card){
+  var t1=today0()+DAY,first=leads.reduce(function(m,l){return Math.min(m,Number(l.createdAt)||m);},t1-7*DAY),days=null,t0;
+  RANGES.forEach(function(r){if(r[0]===chartRange)days=r[1];});
+  var f=new Date(first);f.setHours(0,0,0,0);
+  t0=days===null?f.getTime():days===0?new Date(new Date().getFullYear(),0,1).getTime():(function(){var d=new Date(t1);d.setDate(d.getDate()-days);return d.getTime();})();
+  t0=Math.max(t0,f.getTime());
+  var P=pipelineOf(t0,t1),total=P.won+P.miss,a=[{t:t0,v:0}],b=[{t:t0,v:0}],w0=0,p0=0;
+  P.days.forEach(function(x){a.push({t:x.t,v:w0});b.push({t:x.t,v:p0});w0+=x.w;p0+=x.w+x.m;a.push({t:x.t+DAY,v:w0});b.push({t:x.t+DAY,v:p0});});
+  a.push({t:t1,v:w0});b.push({t:t1,v:p0});
+  var head=el("div","cc-head"),left=el("div");left.appendChild(el("div","cc-k","If you closed every lead"));
+  var big=el("div","cc-big"),chg=el("div","cc-chg");left.appendChild(big);left.appendChild(chg);head.appendChild(left);head.appendChild(modeButtons());card.appendChild(head);
+  function reset(){big.textContent=usd.format(total);chg.innerHTML="";chg.style.color="var(--gold-ink)";chg.textContent=usd.format(P.miss)+" not closed";chg.appendChild(el("span","rng"," + "+usd.format(P.won)+" closed, "+RLABEL[chartRange]));}
+  reset();
+  var wrap=el("div","cc-svgwrap");card.appendChild(wrap);
+  var w=Math.max(220,Math.round(wrap.clientWidth||520)),h=190,pT=22,pB=6,vMax=(total||1)*1.04;
+  function X(t){return (t-t0)/(t1-t0)*(w-6);} function Y(v){return pT+(1-v/vMax)*(h-pT-pB);}
+  function path(q){return q.map(function(p,i){return (i?"L":"M")+X(p.t).toFixed(1)+" "+Y(p.v).toFixed(1);}).join(" ");}
+  var svg=svgEl("svg",{viewBox:"0 0 "+w+" "+h,width:w,height:h,role:"img","aria-label":"Every lead closed "+usd.format(total)+", actually closed "+usd.format(P.won)});
+  svg.appendChild(svgEl("path",{d:path(b)+" "+a.slice().reverse().map(function(p){return "L"+X(p.t).toFixed(1)+" "+Y(p.v).toFixed(1);}).join(" ")+" Z",fill:"var(--gold)",opacity:.13}));
+  svg.appendChild(svgEl("path",{d:path(a)+" L"+X(t1).toFixed(1)+" "+h+" L0 "+h+" Z",fill:"var(--won)",opacity:.14}));
+  svg.appendChild(svgEl("path",{d:path(b),fill:"none",stroke:"var(--gold)","stroke-width":2.25,"stroke-dasharray":"5 5","stroke-linejoin":"round"}));
+  svg.appendChild(svgEl("path",{d:path(a),fill:"none",stroke:"var(--won)","stroke-width":2.25,"stroke-linejoin":"round"}));
+  svg.appendChild(svgEl("circle",{cx:X(t1),cy:Y(total),r:4,fill:"var(--gold)"}));svg.appendChild(svgEl("circle",{cx:X(t1),cy:Y(P.won),r:4,fill:"var(--won)"}));
+  var vl=svgEl("line",{y1:pT-6,y2:h,stroke:"var(--muted)",opacity:0});svg.appendChild(vl);wrap.appendChild(svg);
+  var lbl=el("div","cc-lbl");wrap.appendChild(lbl);
+  function show(e){var r=svg.getBoundingClientRect();if(!r.width)return;chartScrub=true;
+    var x=Math.max(0,Math.min(w-7,(e.clientX-r.left)/r.width*w)),d=new Date(t0+x/(w-6)*(t1-t0));d.setHours(0,0,0,0);var t=d.getTime(),wv=0,mv=0;
+    P.days.forEach(function(y){if(y.t<=t){wv+=y.w;mv+=y.m;}});var cx=X(Math.min(t+DAY,t1));
+    vl.setAttribute("x1",cx);vl.setAttribute("x2",cx);vl.setAttribute("opacity",.5);lbl.textContent=shortDate(t);lbl.style.opacity=1;lbl.style.left=Math.max(46,Math.min(r.width-46,cx/w*r.width))+"px";
+    big.textContent=usd.format(wv+mv);chg.textContent=usd.format(mv)+" not closed";chg.appendChild(el("span","rng"," + "+usd.format(wv)+" closed by "+shortDate(t)));}
+  function hide(){chartScrub=false;vl.setAttribute("opacity",0);lbl.style.opacity=0;reset();}
+  svg.addEventListener("pointermove",show);svg.addEventListener("pointerdown",show);["pointerleave","pointercancel"].forEach(function(n){svg.addEventListener(n,hide);});
+  svg.addEventListener("pointerup",function(e){if(e.pointerType!=="mouse")hide();});
+  card.appendChild(rangeButtons());
+  var n=P.wonN+P.missN+P.none,u=Object.keys(P.used).map(function(k){return usd.format(P.used[k])+" for "+k.toLowerCase();});
+  card.appendChild(el("div","cc-foot","Closed "+P.wonN+" of "+n+(n===1?" lead":" leads")+(n?" ("+Math.round(P.wonN/n*100)+"%)":"")+"."+(u.length?" Open leads are estimates: "+u.join(", ")+", your typical closed price.":"")+(P.none?" "+P.none+(P.none===1?" lead has":" leads have")+" no price to go by and "+(P.none===1?"isn't":"aren't")+" counted.":"")));
+}
+function modeButtons(){var modes=el("div","cc-modes");[["done","Done"],["booked","+ Booked"],["pipe","Pipeline"]].forEach(function(m){var b=el("button",null,m[1]);b.type="button";b.setAttribute("aria-pressed",chartMode===m[0]?"true":"false");b.onclick=function(){chartMode=m[0];renderChart();};modes.appendChild(b);});return modes;}
+function rangeButtons(){var rg=el("div","cc-ranges");RANGES.forEach(function(r){var b=el("button",null,r[0]);b.type="button";b.setAttribute("aria-pressed",chartRange===r[0]?"true":"false");b.onclick=function(){chartRange=r[0];renderChart();};rg.appendChild(b);});return rg;}
 function renderChart(){
   var card=$("chartCard");if(!card||chartScrub||!loaded)return;
   card.hidden=false;card.innerHTML="";
+  if(chartMode==="pipe"){renderPipe(card);return;}
   if(!rev){card.appendChild(el("div","cc-k","Revenue"));card.appendChild(el("div","cc-foot",revErr?"Couldn't reach Urable. It'll try again in a few minutes.":"Loading jobs from Urable…"));return;}
   var t1=today0()+DAY,first=rev.done.length?rev.done[0].t:t1-30*DAY,days=null,t0;
   RANGES.forEach(function(r){if(r[0]===chartRange)days=r[1];});
@@ -449,8 +512,7 @@ function renderChart(){
     if(!booked&&prev){var d=total-prev,up=d>=0;chg.className="cc-chg "+(up?"cc-up":"cc-down");chg.textContent=(up?"▲ ":"▼ ")+usd.format(Math.abs(d))+" ("+Math.round(Math.abs(d)/prev*100)+"%)";chg.appendChild(el("span","rng"," vs the "+days+" days before"));}
     else{chg.className="cc-chg";chg.appendChild(el("span","rng",booked?usd.format(aheadV)+" booked through "+shortDate(tEnd-DAY):RLABEL[chartRange]+(days===null?", since "+shortDate(first,true):"")));}}
   reset();
-  var modes=el("div","cc-modes");
-  [["done","Done"],["booked","+ Booked"]].forEach(function(m){var b=el("button",null,m[1]);b.type="button";b.setAttribute("aria-pressed",chartMode===m[0]?"true":"false");b.onclick=function(){chartMode=m[0];renderChart();};modes.appendChild(b);});
+  var modes=modeButtons();
   head.appendChild(modes);card.appendChild(head);
 
   var wrap=el("div","cc-svgwrap");card.appendChild(wrap);
@@ -478,7 +540,7 @@ function renderChart(){
   function hide(){chartScrub=false;vl.setAttribute("opacity",0);dot.setAttribute("opacity",0);lbl.style.opacity=0;reset();}
   svg.addEventListener("pointermove",show);svg.addEventListener("pointerdown",show);["pointerleave","pointercancel"].forEach(function(n){svg.addEventListener(n,hide);});
   svg.addEventListener("pointerup",function(e){if(e.pointerType!=="mouse")hide();});
-  var rg=el("div","cc-ranges");RANGES.forEach(function(r){var b=el("button",null,r[0]);b.type="button";b.setAttribute("aria-pressed",chartRange===r[0]?"true":"false");b.onclick=function(){chartRange=r[0];renderChart();};rg.appendChild(b);});card.appendChild(rg);
+  card.appendChild(rangeButtons());
   card.appendChild(el("div","cc-foot",jobs+(jobs===1?" job":" jobs")+" done, "+RLABEL[chartRange]+(tips?". Includes "+usd.format(tips)+" in tips":"")+". From Urable, "+(rev.stale?"last reached ":"updated ")+new Date(rev.at).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+"."));
 }
 (function(){var t;window.addEventListener("resize",function(){clearTimeout(t);t=setTimeout(function(){if(tab==="leads"){chartScrub=false;renderChart();}},150);});})();
