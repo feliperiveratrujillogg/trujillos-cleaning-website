@@ -107,7 +107,12 @@ var GHL_SERVICES = [[/window/i, 'Window Cleaning'], [/pressure|house wash|soft w
 var GHL_SKIP = /^(contact_id|id|location|workflow|triggerdata|contact|attributionsource|lastattributionsource|customdata|user|tags|date_created|timezone|ip|terms and conditions|sms service consent|full_name|first_name|last_name|name|email|phone|address1|city|state|postal_code|country|contact_source|contact_type|company_name|full_address)$/i;
 function flat(o, out, depth) {
   out = out || {}; if (!o || typeof o !== 'object' || depth > 2) return out;
-  Object.keys(o).forEach(function (k) { var v = o[k]; if (v && typeof v === 'object' && !Array.isArray(v)) flat(v, out, (depth || 0) + 1); else if (out[k] === undefined) out[k] = Array.isArray(v) ? v.join(', ') : v; });
+  Object.keys(o).forEach(function (k) {
+    if (!depth && /^(location|workflow|user|company)$/i.test(k)) return;   // the business's own details, not the customer's
+    var v = o[k], list = v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length && Object.keys(v).every(function (x) { return /^\d+$/.test(x); });
+    if (list) v = Object.keys(v).map(function (x) { return v[x]; });   // GHL sends multi-choice answers as {"0": .., "1": ..}
+    if (v && typeof v === 'object' && !Array.isArray(v)) flat(v, out, (depth || 0) + 1); else if (out[k] === undefined) out[k] = Array.isArray(v) ? v.join(', ') : v;
+  });
   return out;
 }
 async function ghl(req, b, res) {
@@ -116,10 +121,11 @@ async function ghl(req, b, res) {
   var f = flat(b), name = clean(f.full_name || [f.first_name, f.last_name].filter(Boolean).join(' ') || f.name, 200).trim(), pd = digits(f.phone);
   if (!name || pd.length < 10) return out(res, 400, { error: 'missing_fields' });
   if (/^(felipe|abraham)( test| rivera)?$/i.test(name)) return out(res, 200, { ok: true, skipped: 'test' });
-  // Which form it was: its name if GHL sends one, otherwise the form's question labels (not the answers, which can mention anything).
-  var hint = clean(f.form_name || f.formName || f.service, 200) || Object.keys(f).join(' | '), service = 'Other';
+  // GHL sends every custom field in the account, mostly empty, so only answered questions count; then the form the contact came from.
+  var answered = Object.keys(f).filter(function (k) { return /\s|\?/.test(k) && f[k] != null && String(f[k]).trim() !== ''; });
+  var hint = clean(f.form_name || f.formName || f.service, 200) || [answered.join(' | '), clean(f.contact_source, 200)].join(' | '), service = 'Other';
   for (var i = 0; i < GHL_SERVICES.length; i++) if (GHL_SERVICES[i][0].test(hint)) { service = GHL_SERVICES[i][1]; break; }
-  var answers = Object.keys(f).filter(function (k) { return !GHL_SKIP.test(k) && /\s|\?/.test(k) && f[k] != null && String(f[k]).trim() && !/^(none|n\/a)$/i.test(String(f[k]).trim()); })
+  var answers = Object.keys(f).filter(function (k) { return !GHL_SKIP.test(k) && /\s|\?/.test(k) && f[k] != null && String(f[k]).trim() && !/^(none|n\/a|no)$/i.test(String(f[k]).trim()); })
     .map(function (k) { return k.replace(/\?$/, '') + ': ' + clean(f[k], 600); });
   var now = Date.now();
   var twin = (await getLeads()).some(function (l) { return digits(l.phone) === pd && (l.service === service || service === 'Other') && now - l.createdAt < 3 * 864e5; });
