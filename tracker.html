@@ -340,6 +340,8 @@ a.phone{font-family:'Space Mono',monospace;font-weight:700;font-size:14px;color:
 var STATUSES=["New","Contacted","Quoted","Won","Lost"];
 var ACTIVE={New:1,Contacted:1,Quoted:1};
 var ORDER={New:0,Contacted:1,Quoted:2,Won:3,Lost:4};
+// ignore status taps that land while the list is scrolling (stops accidental changes on phones)
+var lastScroll=0;["scroll","touchmove"].forEach(function(ev){window.addEventListener(ev,function(){lastScroll=Date.now();},{passive:true,capture:true});});
 var DOT={New:"var(--new)",Contacted:"var(--contacted)",Quoted:"var(--quoted)",Won:"var(--won)",Lost:"var(--lost)"};
 var DEFAULT_META_BUDGET=0, DEFAULT_GOOG_BUDGET=0;
 
@@ -592,12 +594,13 @@ function card(l){
     var a=el("a","phone",esc(l.phone));a.href="tel:"+digits(l.phone);a.onclick=function(ev){ev.stopPropagation();};
     pl.appendChild(a);pl.appendChild(copyBtn(l.phone));body.appendChild(pl);
   }
+  if(l.nextStep){var ns=el("div","meta");ns.appendChild(el("span",null,"Next: "+esc(l.nextStep)));body.appendChild(ns);}
   main.appendChild(body);
   c.appendChild(main);
   // one-tap status
   var sw=el("div","seg-wrap");var seg=el("div","seg");
   STATUSES.forEach(function(s){var b=el("button",null,s);b.setAttribute("data-s",s);b.setAttribute("aria-pressed",l.status===s?"true":"false");
-    if(canWrite!==false&&l.status!==s)b.onclick=function(){setStatus(l.id,s);};
+    if(canWrite!==false&&l.status!==s)b.onclick=function(){if(Date.now()-lastScroll<600)return;setStatus(l.id,s);};
     if(canWrite===false)b.disabled=true;seg.appendChild(b);});
   sw.appendChild(seg);c.appendChild(sw);
   return c;
@@ -612,7 +615,9 @@ window.renderLeads=function(){
     if(!q)return true;
     return [l.name,l.service,l.phone,l.city,l.source].some(function(v){return String(v||"").toLowerCase().indexOf(q)>=0;});
   });
-  shown.sort(function(a,b){var o=(ORDER[a.status]||0)-(ORDER[b.status]||0);return o!==0?o:(b.createdAt||0)-(a.createdAt||0);});
+  // newest activity first (a status change, note or new lead), so freshly worked leads stay on top
+  var act=function(l){var n=(l.notes||[]).reduce(function(m,x){return Math.max(m,x.t||0);},0);return Math.max(l.createdAt||0,l.statusAt||0,n);};
+  shown.sort(function(a,b){return act(b)-act(a);});
   var box=$("leadList");box.innerHTML="";
   if(!leads.length){box.appendChild(mkState("\u{1F4CB}","No leads yet",canWrite===false?"Leads will show up here.":"Website quote requests land here automatically. Tap “Add lead” for phone leads."));return;}
   if(!shown.length){box.appendChild(mkState("\u{1F50D}","Nothing here","No leads match."));return;}
