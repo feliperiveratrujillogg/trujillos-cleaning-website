@@ -103,7 +103,7 @@ async function intake(req, b, res) {
 }
 
 /* ---- GoHighLevel form leads (workflow "Webhook" action posts the contact + form answers here) ---- */
-var GHL_SERVICES = [[/window/i, 'Window Cleaning'], [/pressure|house wash|soft wash|driveway/i, 'Pressure Washing'], [/home clean|house clean|interior home/i, 'Interior Home Cleaning'], [/detail|vehicle/i, 'Car Detailing']];
+var GHL_SERVICES = [[/window/i, 'Window Cleaning'], [/pressure|house wash|soft wash|driveway/i, 'Pressure Washing'], [/housekeep|home clean|house clean|interior home|bathroom|bedroom/i, 'Interior Home Cleaning'], [/detail|vehicle/i, 'Car Detailing']];
 var GHL_SKIP = /^(contact_id|id|location|workflow|triggerdata|contact|attributionsource|lastattributionsource|customdata|user|tags|date_created|timezone|ip|terms and conditions|sms service consent|full_name|first_name|last_name|name|email|phone|address1|city|state|postal_code|country|contact_source|contact_type|company_name|full_address)$/i;
 function flat(o, out, depth) {
   out = out || {}; if (!o || typeof o !== 'object' || depth > 2) return out;
@@ -122,7 +122,7 @@ async function ghl(req, b, res) {
   var answers = Object.keys(f).filter(function (k) { return !GHL_SKIP.test(k) && /\s|\?/.test(k) && f[k] != null && String(f[k]).trim() && !/^(none|n\/a)$/i.test(String(f[k]).trim()); })
     .map(function (k) { return k.replace(/\?$/, '') + ': ' + clean(f[k], 600); });
   var now = Date.now();
-  var twin = (await getLeads()).some(function (l) { return digits(l.phone) === pd && l.service === service && now - l.createdAt < 3 * 864e5; });
+  var twin = (await getLeads()).some(function (l) { return digits(l.phone) === pd && (l.service === service || service === 'Other') && now - l.createdAt < 3 * 864e5; });
   if (twin) return out(res, 200, { ok: true, dedup: true });
   await putLead(newId(name), apply({ notes: [{ t: now, text: 'Came in through the GoHighLevel website form.' }] }, { name: name, status: 'New', phone: pd.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3'), service: service,
     address: [f.address1, f.city, f.state].filter(Boolean).join(', '), city: f.city, email: f.email, scope: answers.join('\n'), source: 'Website', dateIn: ymd(now), createdAt: now }));
