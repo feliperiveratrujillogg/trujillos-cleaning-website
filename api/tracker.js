@@ -5,6 +5,7 @@
      marketing  POST {data}
      revenue    GET  -> daily Urable totals          signed in, cached 10 min
      intake     POST website form copy               public, only creates a New lead
+     ghl        POST GoHighLevel workflow webhook    public, only creates a New lead (keeps the last 10 payloads for 7 days)
    Env: CREW_TRACKER_PASSWORD (its own password, separate from /numbers), URABLE_API_KEY,
         KV_REST_API_URL / KV_REST_API_TOKEN, optional AUTH_SECRET. Never commit the password. */
 'use strict';
@@ -101,6 +102,33 @@ async function intake(req, b, res) {
   return out(res, 200, { ok: true });
 }
 
+/* ---- GoHighLevel form leads (workflow "Webhook" action posts the contact + form answers here) ---- */
+var GHL_SERVICES = [[/window/i, 'Window Cleaning'], [/pressure|house wash|soft wash|driveway/i, 'Pressure Washing'], [/home clean|house clean|interior home/i, 'Interior Home Cleaning'], [/detail|vehicle/i, 'Car Detailing']];
+var GHL_SKIP = /^(contact_id|id|location|workflow|triggerdata|contact|attributionsource|lastattributionsource|customdata|user|tags|date_created|timezone|ip|terms and conditions|sms service consent|full_name|first_name|last_name|name|email|phone|address1|city|state|postal_code|country|contact_source|contact_type|company_name|full_address)$/i;
+function flat(o, out, depth) {
+  out = out || {}; if (!o || typeof o !== 'object' || depth > 2) return out;
+  Object.keys(o).forEach(function (k) { var v = o[k]; if (v && typeof v === 'object' && !Array.isArray(v)) flat(v, out, (depth || 0) + 1); else if (out[k] === undefined) out[k] = Array.isArray(v) ? v.join(', ') : v; });
+  return out;
+}
+async function ghl(req, b, res) {
+  try { await kv(['LPUSH', 'truj:trk:ghlraw', JSON.stringify({ at: Date.now(), b: b })]); await kv(['LTRIM', 'truj:trk:ghlraw', '0', '9']); await kv(['EXPIRE', 'truj:trk:ghlraw', String(7 * 86400)]); } catch (e) {}
+  if (await limited(req, 'ghl', 60, 3600)) return out(res, 429, { error: 'slow_down' });
+  var f = flat(b), name = clean(f.full_name || [f.first_name, f.last_name].filter(Boolean).join(' ') || f.name, 200).trim(), pd = digits(f.phone);
+  if (!name || pd.length < 10) return out(res, 400, { error: 'missing_fields' });
+  if (/^(felipe|abraham)( test| rivera)?$/i.test(name)) return out(res, 200, { ok: true, skipped: 'test' });
+  // Which form it was: its name if GHL sends one, otherwise the form's question labels (not the answers, which can mention anything).
+  var hint = clean(f.form_name || f.formName || f.service, 200) || Object.keys(f).join(' | '), service = 'Other';
+  for (var i = 0; i < GHL_SERVICES.length; i++) if (GHL_SERVICES[i][0].test(hint)) { service = GHL_SERVICES[i][1]; break; }
+  var answers = Object.keys(f).filter(function (k) { return !GHL_SKIP.test(k) && /\s|\?/.test(k) && f[k] != null && String(f[k]).trim() && !/^(none|n\/a)$/i.test(String(f[k]).trim()); })
+    .map(function (k) { return k.replace(/\?$/, '') + ': ' + clean(f[k], 600); });
+  var now = Date.now();
+  var twin = (await getLeads()).some(function (l) { return digits(l.phone) === pd && l.service === service && now - l.createdAt < 3 * 864e5; });
+  if (twin) return out(res, 200, { ok: true, dedup: true });
+  await putLead(newId(name), apply({ notes: [{ t: now, text: 'Came in through the GoHighLevel website form.' }] }, { name: name, status: 'New', phone: pd.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3'), service: service,
+    address: [f.address1, f.city, f.state].filter(Boolean).join(', '), city: f.city, email: f.email, scope: answers.join('\n'), source: 'Website', dateIn: ymd(now), createdAt: now }));
+  return out(res, 200, { ok: true });
+}
+
 /* ---- marketing ---- */
 async function marketing(b, res) {
   var cur = JSON.parse((await kv(['GET', MKT])) || '{}'), d = b.data || {};
@@ -181,12 +209,13 @@ async function revenue(req, res) {
 }
 
 module.exports = async function (req, res) {
-  var r = new URL(req.url, 'http://x').searchParams.get('r') || '', get = r === 'state' || r === 'revenue';
+  var r = new URL(req.url, 'http://x').searchParams.get('r') || '', get = r === 'state' || r === 'revenue' || r === 'ghlraw';
   if (!KV_URL || !SECRET) return out(res, 503, { error: 'not_configured' });
   if (req.method !== (get ? 'GET' : 'POST')) return out(res, 405, { error: 'method' });
   try {
     var b = get ? {} : await body(req);
     if (r === 'intake') return await intake(req, b, res);
+    if (r === 'ghl') return await ghl(req, b, res);
     if (r === 'auth') {
       if (await limited(req, 'auth', 10, 900)) return out(res, 429, { error: 'too_many_tries' });
       if (!same(clean(b.password), PASSWORD)) return out(res, 401, { error: 'bad_password' });
@@ -195,6 +224,7 @@ module.exports = async function (req, res) {
     if (!signedIn(req)) return out(res, 401, { error: 'unauthorized' });
     if (r === 'state') return out(res, 200, { leads: await getLeads(), marketing: JSON.parse((await kv(['GET', MKT])) || 'null') });
     if (r === 'revenue') return await revenue(req, res);
+    if (r === 'ghlraw') return out(res, 200, { items: ((await kv(['LRANGE', 'truj:trk:ghlraw', '0', '9'])) || []).map(function (x) { try { return JSON.parse(x); } catch (e) { return null; } }) });
     if (r === 'lead') return await leadRoute(b, res);
     if (r === 'marketing') return await marketing(b, res);
     return out(res, 404, { error: 'not_found' });
