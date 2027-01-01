@@ -615,9 +615,8 @@ window.renderLeads=function(){
     if(!q)return true;
     return [l.name,l.service,l.phone,l.city,l.source].some(function(v){return String(v||"").toLowerCase().indexOf(q)>=0;});
   });
-  // newest activity first (a status change, note or new lead), so freshly worked leads stay on top
-  var act=function(l){var n=(l.notes||[]).reduce(function(m,x){return Math.max(m,x.t||0);},0);return Math.max(l.createdAt||0,l.statusAt||0,n);};
-  shown.sort(function(a,b){return act(b)-act(a);});
+  // newest lead at the top, oldest at the bottom
+  shown.sort(function(a,b){return (b.createdAt||0)-(a.createdAt||0);});
   var box=$("leadList");box.innerHTML="";
   if(!leads.length){box.appendChild(mkState("\u{1F4CB}","No leads yet",canWrite===false?"Leads will show up here.":"Website quote requests land here automatically. Tap “Add lead” for phone leads."));return;}
   if(!shown.length){box.appendChild(mkState("\u{1F50D}","Nothing here","No leads match."));return;}
